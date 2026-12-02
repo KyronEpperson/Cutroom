@@ -1,0 +1,212 @@
+"""Cutroom local server. All files live under one media folder (CUTROOM_MEDIA, default ./media)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import traceback
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import pipeline
+from .captions import write_captions
+
+MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
+MEDIA.mkdir(parents=True, exist_ok=True)
+ALLOWED = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+
+app = FastAPI(title="Cutroom")
+_lock = threading.Lock()
+
+
+def proj_dir(pid: str) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{12}", pid):
+        raise HTTPException(404, "No such project")
+    d = (MEDIA / pid).resolve()
+    if d.parent != MEDIA or not d.exists():
+        raise HTTPException(404, "No such project")
+    return d
+
+
+def load(d: Path) -> dict:
+    return json.loads((d / "state.json").read_text())
+
+
+def save(d: Path, st: dict) -> None:
+    with _lock:
+        tmp = d / "state.json.tmp"
+        tmp.write_text(json.dumps(st, indent=2))
+        tmp.replace(d / "state.json")
+
+
+@app.post("/api/projects")
+def create_project():
+    pid = uuid.uuid4().hex[:12]
+    d = MEDIA / pid
+    for sub in ("uploads", "work", "exports"):
+        (d / sub).mkdir(parents=True)
+    st = {"id": pid, "clips": [], "status": "idle", "log": [], "settings": asdict(pipeline.EditSettings()),
+          "notes": "", "captions": {}, "exports": {}, "summary": []}
+    save(d, st)
+    return st
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    d = proj_dir(pid)
+    st = load(d)
+    srt = d / "work" / "captions.srt"
+    st["srt"] = srt.read_text() if srt.exists() else ""
+    return st
+
+
+@app.post("/api/projects/{pid}/clips")
+async def upload(pid: str, files: list[UploadFile]):
+    d = proj_dir(pid)
+    st = load(d)
+    for f in files:
+        name = Path(f.filename or "clip.mp4").name
+        ext = Path(name).suffix.lower()
+        if ext not in ALLOWED:
+            raise HTTPException(400, f"Unsupported file type: {ext}")
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).stem)[:60] + ext
+        dst = d / "uploads" / f"{len(st['clips']):02d}_{safe}"
+        with dst.open("wb") as out:
+            while chunk := await f.read(1 << 20):
+                out.write(chunk)
+        st["clips"].append(dst.name)
+    save(d, st)
+    return st
+
+
+class ClipOrder(BaseModel):
+    clips: list[str]
+
+
+@app.put("/api/projects/{pid}/clips")
+def reorder(pid: str, body: ClipOrder):
+    d = proj_dir(pid)
+    st = load(d)
+    if sorted(body.clips) != sorted(st["clips"]):
+        raise HTTPException(400, "Order must contain the same clips")
+    st["clips"] = body.clips
+    save(d, st)
+    return st
+
+
+class RunBody(BaseModel):
+    settings: dict = {}
+    notes: str = ""
+    stage: str = "full"          # "full" = re-cut everything; "export" = re-render from edited captions
+    srt: str | None = None       # edited captions (export stage)
+
+
+def _log(d: Path, st: dict, msg: str) -> None:
+    st["log"].append(msg)
+    save(d, st)
+
+
+def _job(d: Path, body: RunBody) -> None:
+    st = load(d)
+    try:
+        s = pipeline.EditSettings(**{**st["settings"], **body.settings})
+        st.update(settings=asdict(s), notes=body.notes, status="running", log=[], exports={})
+        save(d, st)
+        work, master, srt = d / "work", d / "work" / "master.mp4", d / "work" / "captions.srt"
+        if body.stage == "full" or not master.exists():
+            if not st["clips"]:
+                raise RuntimeError("Upload at least one clip first")
+            parts, summary = [], []
+            for i, name in enumerate(st["clips"]):
+                _log(d, st, f"Cutting silence and reframing {name}")
+                part = work / f"part_{i:02d}.mp4"
+                summary.append(pipeline.cut_and_reframe(d / "uploads" / name, part, s))
+                parts.append(part)
+            st["summary"] = summary
+            _log(d, st, "Joining clips")
+            pipeline.concat(parts, master)
+            transcript = ""
+            if s.captions:
+                _log(d, st, f"Transcribing with Whisper ({s.whisper_model})")
+                try:
+                    transcript = pipeline.transcribe(master, srt, s.whisper_model)
+                except Exception as e:  # model download or decode failure shouldn't kill the edit
+                    _log(d, st, f"Captions skipped: {e}")
+                    srt.write_text("")
+            else:
+                srt.write_text("")
+            st["transcript"] = transcript
+            _log(d, st, "Writing platform captions")
+            st["captions"] = write_captions(transcript, body.notes)
+        elif body.srt is not None:
+            srt.write_text(body.srt)
+        for plat in s.platforms:
+            if plat not in pipeline.PLATFORMS:
+                continue
+            _log(d, st, f"Exporting {pipeline.PLATFORMS[plat]['label']}")
+            out = d / "exports" / f"{plat}.mp4"
+            pipeline.export(master, srt if s.captions else None, out, plat, s)
+            st["exports"][plat] = out.name
+        st["status"] = "done"
+        _log(d, st, "Done")
+    except Exception as e:  # surface any failure in the UI
+        traceback.print_exc()
+        st["status"] = "error"
+        _log(d, st, f"Error: {e}")
+
+
+@app.post("/api/projects/{pid}/run")
+def run_job(pid: str, body: RunBody):
+    d = proj_dir(pid)
+    if load(d)["status"] == "running":
+        raise HTTPException(409, "Already running")
+    threading.Thread(target=_job, args=(d, body), daemon=True).start()
+    return {"ok": True}
+
+
+class CaptionEdit(BaseModel):
+    captions: dict
+
+
+@app.put("/api/projects/{pid}/captions")
+def edit_captions(pid: str, body: CaptionEdit):
+    d = proj_dir(pid)
+    st = load(d)
+    st["captions"] = {k: str(v) for k, v in body.captions.items() if k in pipeline.PLATFORMS}
+    save(d, st)
+    return st
+
+
+@app.post("/api/projects/{pid}/captions/regenerate")
+def regen(pid: str):
+    d = proj_dir(pid)
+    st = load(d)
+    st["captions"] = write_captions(st.get("transcript", ""), st.get("notes", ""))
+    save(d, st)
+    return st
+
+
+@app.get("/api/projects/{pid}/file/{kind}/{name}")
+def get_file(pid: str, kind: str, name: str):
+    d = proj_dir(pid)
+    if kind not in ("uploads", "exports", "work"):
+        raise HTTPException(404)
+    f = (d / kind / name).resolve()
+    if f.parent != (d / kind).resolve() or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
+@app.get("/api/platforms")
+def platforms():
+    return pipeline.PLATFORMS
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

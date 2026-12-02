@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cutroom</title>
+<style>
+  :root { --bg:#0e0f12; --panel:#17191e; --line:#262a31; --text:#e8e9ec; --muted:#8b909a; --accent:#ff5a36; --ok:#3ecf8e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; letter-spacing:.3px; }
+  header h1 span { color:var(--accent); }
+  header .pid { color:var(--muted); font-size:12px; margin-left:auto; }
+  main { display:grid; grid-template-columns: 320px 1fr 360px; gap:16px; padding:16px 20px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 10px; }
+  .drop { border:1.5px dashed var(--line); border-radius:8px; padding:22px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop.over { border-color:var(--accent); color:var(--text); }
+  ul.clips { list-style:none; padding:0; margin:10px 0 0; }
+  ul.clips li { display:flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; font-size:13px; }
+  ul.clips li span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
+  label output { float:right; color:var(--text); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  input[type=text], textarea, select { width:100%; background:#0f1115; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
+  textarea { resize:vertical; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .chk { display:flex; align-items:center; gap:6px; color:var(--text); margin:6px 0; font-size:13px; }
+  button { background:#262a31; color:var(--text); border:0; border-radius:6px; padding:8px 12px; font:inherit; cursor:pointer; }
+  button:hover { background:#30353e; }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; }
+  button.primary:disabled { opacity:.5; cursor:default; }
+  button.mini { padding:2px 7px; font-size:12px; }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:12px; }
+  video { width:100%; max-width:360px; aspect-ratio:9/16; background:#000; border-radius:10px; }
+  .tabs { display:flex; gap:6px; }
+  .tabs button.on { background:var(--accent); color:#fff; }
+  .status { font-size:12px; color:var(--muted); white-space:pre-wrap; max-height:140px; overflow:auto; width:100%; background:#0f1115; border-radius:6px; padding:8px; }
+  .summary { font-size:12px; color:var(--muted); width:100%; }
+  .cap h3 { font-size:13px; margin:14px 0 6px; display:flex; justify-content:space-between; }
+  .cap h3 small { color:var(--muted); font-weight:400; }
+  .over { color:var(--accent) !important; }
+  a.dl { color:var(--ok); font-size:12px; text-decoration:none; }
+  .err { color:var(--accent); font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>cut<span>room</span></h1><span class="pid" id="pid"></span><button class="mini" id="newProj">New project</button></header>
+<main>
+  <!-- Left: clips + auto-edit settings -->
+  <section>
+    <h2>1 · Clips</h2>
+    <div class="drop" id="drop">Drop clips here or click to pick<br><small>mp4 · mov · webm · mkv</small></div>
+    <input type="file" id="file" multiple accept="video/*" hidden>
+    <ul class="clips" id="clips"></ul>
+
+    <h2 style="margin-top:18px">2 · Auto-edit</h2>
+    <label>Silence threshold <output id="o_silence_db"></output></label>
+    <input type="range" id="silence_db" min="-60" max="-20" step="1">
+    <label>Cut pauses longer than <output id="o_min_silence"></output></label>
+    <input type="range" id="min_silence" min="0.2" max="2" step="0.05">
+    <label>Breathing room <output id="o_pad"></output></label>
+    <input type="range" id="pad" min="0" max="0.4" step="0.02">
+    <label>9:16 framing (left ↔ right) <output id="o_crop_x"></output></label>
+    <input type="range" id="crop_x" min="0" max="1" step="0.05">
+    <label>Trim start of each clip <output id="o_trim_start"></output></label>
+    <input type="range" id="trim_start" min="0" max="5" step="0.1">
+    <label>Trim end of each clip <output id="o_trim_end"></output></label>
+    <input type="range" id="trim_end" min="0" max="5" step="0.1">
+    <label>Loudness target <output id="o_loudness_lufs"></output></label>
+    <input type="range" id="loudness_lufs" min="-20" max="-9" step="1">
+    <div class="chk"><input type="checkbox" id="captions"> Burn in captions (Whisper)</div>
+    <label>Whisper model</label>
+    <select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select>
+    <label>Export for</label>
+    <div id="plats"></div>
+    <label>Notes for the caption writer</label>
+    <textarea id="notes" rows="2" placeholder="e.g. new drop Friday, link in bio"></textarea>
+    <div class="row" style="margin-top:12px"><button class="primary" id="go">Auto-edit</button></div>
+  </section>
+
+  <!-- Center: preview -->
+  <section class="stage">
+    <h2 style="align-self:flex-start">3 · Preview</h2>
+    <div class="tabs" id="tabs"></div>
+    <video id="player" controls playsinline></video>
+    <div class="summary" id="summary"></div>
+    <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
+  </section>
+
+  <!-- Right: captions + export -->
+  <section class="cap">
+    <h2>4 · Tweak & export</h2>
+    <label>On-screen captions (edit text or timing, then re-render)</label>
+    <textarea id="srt" rows="9" spellcheck="true" placeholder="Captions appear here after the first auto-edit."></textarea>
+    <div class="row" style="margin-top:8px"><button id="rerender">Re-render with edits</button></div>
+    <div id="postcaps"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="saveCaps">Save post captions</button><button id="regen">Rewrite with AI</button>
+    </div>
+    <div class="err" id="capErr"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const LIMITS = { tiktok: 2200, instagram: 2200, x: 280 };
+const FIELDS = { silence_db: v => v + " dB", min_silence: v => v + " s", pad: v => v + " s", crop_x: v => (+v === .5 ? "center" : (+v * 100).toFixed(0) + "%"),
+  trim_start: v => v + " s", trim_end: v => v + " s", loudness_lufs: v => v + " LUFS" };
+let P = null, PLATS = {}, current = null, poll = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const fileUrl = (kind, name) => `/api/projects/${P.id}/file/${kind}/${encodeURIComponent(name)}?t=${Date.now()}`;
+
+async function init() {
+  PLATS = await api("/api/platforms");
+  let pid = localStorage.getItem("cutroom_pid");
+  try { P = pid ? await api(`/api/projects/${pid}`) : null; } catch { P = null; }
+  if (!P) P = await api("/api/projects", { method: "POST" });
+  localStorage.setItem("cutroom_pid", P.id);
+  render(true);
+  if (P.status === "running") startPoll();
+}
+
+function settings() {
+  const s = {};
+  for (const k of Object.keys(FIELDS)) s[k] = parseFloat($(k).value);
+  s.captions = $("captions").checked; s.whisper_model = $("whisper_model").value;
+  s.platforms = [...document.querySelectorAll("#plats input:checked")].map(i => i.value);
+  return s;
+}
+
+function render(full) {
+  $("pid").textContent = "project " + P.id;
+  if (full) {
+    for (const [k, fmt] of Object.entries(FIELDS)) {
+      $(k).value = P.settings[k]; $("o_" + k).textContent = fmt(P.settings[k]);
+      $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
+    }
+    $("captions").checked = P.settings.captions; $("whisper_model").value = P.settings.whisper_model;
+    $("plats").innerHTML = Object.entries(PLATS).map(([k, p]) =>
+      `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">≤ ${p.max_seconds}s</small></div>`).join("");
+    $("notes").value = P.notes || "";
+    $("srt").value = P.srt || "";
+  }
+  $("clips").innerHTML = P.clips.map((c, i) => `<li><span title="${c}">${c.slice(3)}</span>
+    <button class="mini" onclick="move(${i},-1)">↑</button><button class="mini" onclick="move(${i},1)">↓</button>
+    <button class="mini" onclick="preview('uploads','${c}')">▶</button></li>`).join("");
+  const running = P.status === "running";
+  $("go").disabled = running; $("rerender").disabled = running;
+  $("go").textContent = running ? "Working…" : "Auto-edit";
+  $("status").textContent = P.log.length ? P.log.join("\n") : $("status").textContent;
+  $("status").scrollTop = 1e9;
+  $("tabs").innerHTML = Object.keys(P.exports).map(k =>
+    `<button class="${current === k ? "on" : ""}" onclick="preview('exports','${P.exports[k]}','${k}')">${PLATS[k].label}</button>`).join("") +
+    Object.keys(P.exports).map(k => ` <a class="dl" href="${fileUrl("exports", P.exports[k])}" download="${P.id}_${k}.mp4">⬇ ${PLATS[k].label}</a>`).join("");
+  $("summary").innerHTML = (P.summary || []).map(s =>
+    `${s.source.slice(3)}: ${s.original}s → ${s.kept}s (${s.cuts} cuts)`).join("<br>");
+  renderCaps();
+}
+
+function renderCaps() {
+  const caps = P.captions || {};
+  $("capErr").textContent = caps.error || "";
+  $("postcaps").innerHTML = Object.entries(PLATS).map(([k, p]) => `<h3>${p.label} post <small id="n_${k}"></small></h3>
+    <textarea id="cap_${k}" rows="${k === "instagram" ? 5 : 3}">${(caps[k] || "").replace(/</g, "&lt;")}</textarea>`).join("");
+  for (const k of Object.keys(PLATS)) {
+    const t = $("cap_" + k), n = $("n_" + k);
+    const upd = () => { n.textContent = `${t.value.length}/${LIMITS[k]}`; n.className = t.value.length > LIMITS[k] ? "over" : ""; };
+    t.oninput = upd; upd();
+  }
+}
+
+function preview(kind, name, tab) {
+  current = tab || null; $("player").src = fileUrl(kind, name); $("player").play().catch(() => {}); render(false);
+}
+
+async function move(i, d) {
+  const c = [...P.clips], j = i + d; if (j < 0 || j >= c.length) return;
+  [c[i], c[j]] = [c[j], c[i]]; P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, json("PUT", { clips: c }))) }; render(false);
+}
+
+async function upload(files) {
+  if (!files.length) return;
+  const fd = new FormData(); for (const f of files) fd.append("files", f);
+  $("status").textContent = `Uploading ${files.length} clip(s)…`;
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("status").textContent = "Uploaded."; }
+  catch (e) { $("status").textContent = "Upload failed: " + e.message; }
+  render(false);
+}
+
+async function run(stage) {
+  try {
+    await api(`/api/projects/${P.id}/run`, json("POST", { settings: settings(), notes: $("notes").value, stage, srt: stage === "export" ? $("srt").value : null }));
+    P.status = "running"; P.log = ["Starting…"]; render(false); startPoll();
+  } catch (e) { $("status").textContent = e.message; }
+}
+
+function startPoll() {
+  clearInterval(poll);
+  poll = setInterval(async () => {
+    P = await api(`/api/projects/${P.id}`);
+    if (P.status !== "running") {
+      clearInterval(poll); render(true);
+      const first = Object.keys(P.exports)[0]; if (first) preview("exports", P.exports[first], first);
+    } else render(false);
+  }, 1500);
+}
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = e => upload(e.target.files);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); };
+$("go").onclick = () => run("full");
+$("rerender").onclick = () => run("export");
+$("saveCaps").onclick = async () => {
+  const c = {}; for (const k of Object.keys(PLATS)) c[k] = $("cap_" + k).value;
+  P = { ...P, ...(await api(`/api/projects/${P.id}/captions`, json("PUT", { captions: c }))) }; $("capErr").textContent = "Saved.";
+};
+$("regen").onclick = async () => { $("capErr").textContent = "Writing…"; P = { ...P, ...(await api(`/api/projects/${P.id}/captions/regenerate`, { method: "POST" })) }; renderCaps(); };
+$("newProj").onclick = async () => { localStorage.removeItem("cutroom_pid"); location.reload(); };
+init();
+</script>
+</body>
+</html>
