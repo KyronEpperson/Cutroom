@@ -4,9 +4,22 @@ A personal AI video editor. Drop in clips, let it auto-edit, tweak, then export 
 
 ## Run it
 
-1. Install FFmpeg and Python 3.10+ (macOS: `brew install ffmpeg python`).
-2. Optional, for AI post captions: `export ANTHROPIC_API_KEY=...`
-3. `./run.sh`, then open http://localhost:8765
+### Windows
+1. Open PowerShell and install FFmpeg and Python:
+   ```
+   winget install Gyan.FFmpeg
+   winget install Python.Python.3.12
+   ```
+   Close and reopen PowerShell afterwards so both are on your PATH.
+2. Optional, for AI post captions: `setx ANTHROPIC_API_KEY "your-key"` (then reopen the window).
+3. Unzip Cutroom and double-click `run.bat`. It sets itself up on first run and opens http://localhost:8790.
+
+### Mac / Linux
+1. `brew install ffmpeg python` (or your package manager).
+2. Optional: `export ANTHROPIC_API_KEY=...`
+3. `./run.sh`, then open http://localhost:8790
+
+Port 8790 taken? Set `PORT` first (`set PORT=9000` on Windows, `PORT=9000 ./run.sh` elsewhere).
 
 The first auto-edit with captions on downloads the Whisper model you picked (`small` is about 500 MB).
 

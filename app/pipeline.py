@@ -100,7 +100,7 @@ def cut_and_reframe(src: Path, dst: Path, s: EditSettings) -> dict:
 
 def concat(parts: list[Path], dst: Path) -> None:
     lst = dst.with_suffix(".txt")
-    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
+    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts))
     run(["ffmpeg", "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(dst)])
 
 
