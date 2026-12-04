@@ -42,6 +42,19 @@ Switch to **Beat montage**, add a song, and hit Auto-edit. Cutroom finds the bea
 
 In **Tweak & export**, add a title (a word or two), its start and end time, and top, middle or low. Cutroom cuts you out of the frame and puts the title behind you, with a pop-in and a quick punch-in zoom. **Suggest with AI** picks moments and words from your captions. Works with both styles. The cutout model (MediaPipe, about 250 KB) downloads on first use.
 
+## Google Photos
+
+**Add from Google Photos** opens Google's own picker. You choose photos or videos there, and Cutroom downloads only those. It can't see the rest of your library (Google's Picker API, scope `photospicker.mediaitems.readonly`). Photos become 3-second clips with a slow zoom, so they work in both styles.
+
+One-time setup (about 5 minutes, free):
+1. Go to https://console.cloud.google.com, create a project, and enable **Google Photos Picker API**.
+2. In **OAuth consent screen**, choose External, fill in the app name, and add yourself as a **test user**.
+3. In **Credentials**, create an **OAuth client ID** of type **Desktop app**, then download the JSON.
+4. Save it as `google_client.json` in the Cutroom folder (next to `run.bat`) and restart Cutroom.
+5. Click **Connect Google Photos** and sign in.
+
+Your sign-in token stays in the media folder on your PC. **Disconnect** deletes it.
+
 ## Files and privacy
 
 Everything stays in one folder: `./media` (or set `CUTROOM_MEDIA=/path/to/folder`). The server only listens on localhost and only reads or writes inside that folder. Nothing is posted anywhere.

@@ -56,6 +56,8 @@
     <h2>1 · Clips</h2>
     <div class="drop" id="drop">Drop clips here or click to pick<br><small>mp4 · mov · webm · mkv</small></div>
     <input type="file" id="file" multiple accept="video/*" hidden>
+    <div class="row" style="margin-top:8px"><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
+    <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
     <ul class="clips" id="clips"></ul>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
@@ -284,6 +286,32 @@ $("suggestTitles").onclick = async () => {
     if (r.titles.length) { TITLES = r.titles; renderTitles(); } else alert_("No suggestions (set ANTHROPIC_API_KEY, or run an auto-edit with captions first)."); }
   finally { $("suggestTitles").textContent = "Suggest with AI"; }
 };
+let GSTAT = { configured: false, connected: false };
+async function gRefresh() {
+  GSTAT = await api("/api/google/status");
+  $("gphotos").textContent = GSTAT.connected ? "Add from Google Photos" : "Connect Google Photos";
+  $("gdisc").style.display = GSTAT.connected ? "" : "none";
+  $("gmsg").textContent = GSTAT.configured ? "" : "Google Photos needs a one-time setup (see README).";
+}
+$("gphotos").onclick = async () => {
+  if (!GSTAT.configured) { $("gmsg").textContent = "Save google_client.json in the Cutroom folder first (README, Google Photos)."; return; }
+  if (!GSTAT.connected) { location.href = "/api/google/connect"; return; }
+  let s;
+  try { s = await api(`/api/projects/${P.id}/google/session`, { method: "POST" }); }
+  catch (e) { $("gmsg").textContent = e.message; return gRefresh(); }
+  window.open(s.pickerUri, "_blank");
+  $("gmsg").textContent = "Pick photos or videos in the Google Photos tab, then tap Done.";
+  const t0 = Date.now();
+  const iv = setInterval(async () => {
+    if (Date.now() - t0 > 15 * 60e3) { clearInterval(iv); $("gmsg").textContent = "Timed out. Try again."; return; }
+    try {
+      const r = await api(`/api/projects/${P.id}/google/session/${s.id}`);
+      if (r.ready) { clearInterval(iv); $("gmsg").textContent = "Downloading your picks…"; startPoll(); }
+    } catch (e) { clearInterval(iv); $("gmsg").textContent = e.message; }
+  }, 4000);
+};
+$("gdisc").onclick = async () => { await api("/api/google/disconnect", { method: "POST" }); gRefresh(); };
+gRefresh();
 const alert_ = m => { $("capErr").textContent = m; };
 $("pickSong").onclick = () => $("songFile").click();
 $("songFile").onchange = async e => {

@@ -11,11 +11,12 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import fx, montage, pipeline
+from .google_photos import GooglePhotos
 from .captions import suggest_titles, write_captions
 
 MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
@@ -24,6 +25,7 @@ ALLOWED = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"} | ALLOWED
 
 app = FastAPI(title="Cutroom")
+GP = GooglePhotos(MEDIA, int(os.environ.get("PORT", "8790")))
 _lock = threading.Lock()
 
 
@@ -264,6 +266,84 @@ def get_file(pid: str, kind: str, name: str):
     if f.parent != (d / kind).resolve() or not f.is_file():
         raise HTTPException(404)
     return FileResponse(f)
+
+
+# ---- Google Photos (Picker API: the user chooses items; Cutroom never sees the rest of the library) ----
+@app.get("/api/google/status")
+def google_status():
+    return {"configured": GP.configured(), "connected": GP.connected()}
+
+
+@app.get("/api/google/connect")
+def google_connect():
+    if not GP.configured():
+        raise HTTPException(400, "Add google_client.json first (see README)")
+    return RedirectResponse(GP.auth_url())
+
+
+@app.get("/api/google/callback")
+def google_callback(code: str = "", state: str = "", error: str = ""):
+    if error:
+        return HTMLResponse(f"<p>Google sign-in cancelled ({error}). You can close this tab.</p>")
+    try:
+        GP.finish(code, state)
+    except Exception as e:
+        return HTMLResponse(f"<p>Sign-in failed: {e}</p>", status_code=400)
+    return RedirectResponse(f"http://localhost:{os.environ.get('PORT', '8790')}/?google=connected")
+
+
+@app.post("/api/google/disconnect")
+def google_disconnect():
+    GP.disconnect()
+    return {"connected": False}
+
+
+@app.post("/api/projects/{pid}/google/session")
+def google_session(pid: str):
+    proj_dir(pid)
+    try:
+        return GP.new_session()
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
+
+
+def _gp_import(d: Path, sid: str) -> None:
+    st = load(d)
+    try:
+        items = GP.picked(sid)
+        _log(d, st, f"Importing {len(items)} item(s) from Google Photos")
+        for it in items:
+            st = load(d)
+            f = GP.download(it, d / "uploads", len(st["clips"]), log=lambda m: _log(d, st, m))
+            if f:
+                st["clips"].append(f.name)
+                _log(d, st, f"Added {f.name[3:]}")
+        st = load(d)
+        st["status"] = "idle"
+        _log(d, st, "Google Photos import done")
+    except Exception as e:
+        st = load(d)
+        st["status"] = "idle"
+        _log(d, st, f"Google Photos import failed: {e}")
+    finally:
+        GP.delete_session(sid)
+
+
+@app.get("/api/projects/{pid}/google/session/{sid}")
+def google_poll(pid: str, sid: str):
+    d = proj_dir(pid)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{4,200}", sid):
+        raise HTTPException(400, "Bad session")
+    if not GP.session_ready(sid):
+        return {"ready": False}
+    st = load(d)
+    if st["status"] == "running":
+        raise HTTPException(409, "Busy")
+    st["status"] = "running"
+    st["log"] = []
+    save(d, st)
+    threading.Thread(target=_gp_import, args=(d, sid), daemon=True).start()
+    return {"ready": True}
 
 
 @app.get("/api/platforms")
