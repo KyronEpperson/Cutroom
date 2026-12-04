@@ -57,6 +57,26 @@
     <ul class="clips" id="clips"></ul>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
+    <div class="tabs" id="styleTabs" style="margin-bottom:6px">
+      <button data-style="talking">Talking edit</button><button data-style="montage">Beat montage</button>
+    </div>
+    <div id="montageOpts">
+      <label>Song</label>
+      <div class="row"><button id="pickSong">Choose song</button><span id="songName" style="color:var(--muted);font-size:12px">none yet</span></div>
+      <input type="file" id="songFile" accept="audio/*,video/*" hidden>
+      <label>Start the song at <output id="o_music_start"></output></label>
+      <input type="range" id="music_start" min="0" max="180" step="0.5">
+      <label>Montage length <output id="o_target_seconds"></output></label>
+      <input type="range" id="target_seconds" min="5" max="60" step="1">
+      <label>Cut speed</label>
+      <select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select>
+      <label>Transition every <output id="o_transition_every"></output></label>
+      <input type="range" id="transition_every" min="0" max="8" step="1">
+      <label>Look</label>
+      <select id="grade"><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select>
+      <div class="row" style="margin-top:6px"><button class="mini" id="shuffle">Shuffle shots</button></div>
+    </div>
+    <div id="talkOpts">
     <label>Silence threshold <output id="o_silence_db"></output></label>
     <input type="range" id="silence_db" min="-60" max="-20" step="1">
     <label>Cut pauses longer than <output id="o_min_silence"></output></label>
@@ -74,6 +94,7 @@
     <div class="chk"><input type="checkbox" id="captions"> Burn in captions (Whisper)</div>
     <label>Whisper model</label>
     <select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select>
+    </div>
     <label>Export for</label>
     <div id="plats"></div>
     <label>Notes for the caption writer</label>
@@ -108,7 +129,19 @@ const $ = id => document.getElementById(id);
 const LIMITS = { tiktok: 2200, instagram: 2200, x: 280 };
 const FIELDS = { silence_db: v => v + " dB", min_silence: v => v + " s", pad: v => v + " s", crop_x: v => (+v === .5 ? "center" : (+v * 100).toFixed(0) + "%"),
   trim_start: v => v + " s", trim_end: v => v + " s", loudness_lufs: v => v + " LUFS" };
-let P = null, PLATS = {}, current = null, poll = null;
+let P = null, PLATS = {}, current = null, poll = null, STYLE = "talking";
+const MFIELDS = { music_start: v => v + " s", target_seconds: v => v + " s", transition_every: v => (+v === 0 ? "never" : `${v} cuts`) };
+function setStyle(st) {
+  STYLE = st;
+  document.querySelectorAll("#styleTabs button").forEach(b => b.classList.toggle("on", b.dataset.style === st));
+  $("montageOpts").style.display = st === "montage" ? "" : "none";
+  $("talkOpts").style.display = st === "montage" ? "none" : "";
+}
+function montageSettings() {
+  const m = {}; for (const k of Object.keys(MFIELDS)) m[k] = parseFloat($(k).value);
+  m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.seed = P.montage?.seed ?? 7;
+  return m;
+}
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
@@ -147,8 +180,16 @@ function render(full) {
     $("plats").innerHTML = Object.entries(PLATS).map(([k, p]) =>
       `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">≤ ${p.max_seconds}s</small></div>`).join("");
     $("notes").value = P.notes || "";
+    const M = P.montage || { music_start: 0, target_seconds: 15, transition_every: 4, beats_per_cut: 1, grade: "cinematic", seed: 7 };
+    for (const [k, fmt] of Object.entries(MFIELDS)) {
+      $(k).value = M[k]; $("o_" + k).textContent = fmt(M[k]);
+      $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
+    }
+    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade;
+    setStyle(P.style || "talking");
     $("srt").value = P.srt || "";
   }
+  $("songName").textContent = P.music ? "song added" : "none yet";
   $("clips").innerHTML = P.clips.map((c, i) => `<li><span title="${c}">${c.slice(3)}</span>
     <button class="mini" onclick="move(${i},-1)">↑</button><button class="mini" onclick="move(${i},1)">↓</button>
     <button class="mini" onclick="preview('uploads','${c}')">▶</button></li>`).join("");
@@ -161,7 +202,7 @@ function render(full) {
     `<button class="${current === k ? "on" : ""}" onclick="preview('exports','${P.exports[k]}','${k}')">${PLATS[k].label}</button>`).join("") +
     Object.keys(P.exports).map(k => ` <a class="dl" href="${fileUrl("exports", P.exports[k])}" download="${P.id}_${k}.mp4">⬇ ${PLATS[k].label}</a>`).join("");
   $("summary").innerHTML = (P.summary || []).map(s =>
-    `${s.source.slice(3)}: ${s.original}s → ${s.kept}s (${s.cuts} cuts)`).join("<br>");
+    s.bpm ? `Montage: ${s.cuts} shots at ${s.bpm} BPM, ${s.kept}s` : `${s.source.slice(3)}: ${s.original}s → ${s.kept}s (${s.cuts} cuts)`).join("<br>");
   renderCaps();
 }
 
@@ -197,7 +238,7 @@ async function upload(files) {
 
 async function run(stage) {
   try {
-    await api(`/api/projects/${P.id}/run`, json("POST", { settings: settings(), notes: $("notes").value, stage, srt: stage === "export" ? $("srt").value : null }));
+    await api(`/api/projects/${P.id}/run`, json("POST", { settings: settings(), notes: $("notes").value, stage, style: STYLE, montage: montageSettings(), srt: stage === "export" ? $("srt").value : null }));
     P.status = "running"; P.log = ["Starting…"]; render(false); startPoll();
   } catch (e) { $("status").textContent = e.message; }
 }
@@ -220,6 +261,15 @@ drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); };
 $("go").onclick = () => run("full");
+document.querySelectorAll("#styleTabs button").forEach(b => b.onclick = () => setStyle(b.dataset.style));
+$("pickSong").onclick = () => $("songFile").click();
+$("songFile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f); $("songName").textContent = "uploading…";
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, { method: "POST", body: fd })) }; $("songName").textContent = f.name; }
+  catch (err) { $("songName").textContent = "upload failed: " + err.message; }
+};
+$("shuffle").onclick = () => { P.montage = { ...(P.montage || {}), seed: Math.floor(Math.random() * 1e6) }; STYLE = "montage"; run("full"); };
 $("rerender").onclick = () => run("export");
 $("saveCaps").onclick = async () => {
   const c = {}; for (const k of Object.keys(PLATS)) c[k] = $("cap_" + k).value;

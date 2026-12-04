@@ -34,6 +34,10 @@ The first auto-edit with captions on downloads the Whisper model you picked (`sm
 - **Exports** per platform with duration caps (TikTok 600s, Reels 180s, X 140s; edit `PLATFORMS` in `app/pipeline.py`).
 - **Post captions**: Claude Haiku writes one per platform from the transcript plus your notes. Edit, or hit "Rewrite with AI". Change the model with `CUTROOM_CAPTION_MODEL`.
 
+## Beat montage
+
+Switch to **Beat montage**, add a song, and hit Auto-edit. Cutroom finds the beat, picks varied moments from your clips (using shot changes), cuts on every beat (or every 2 or 4), drops in strip, slide and zoom transitions, applies a look (Cinematic, Warm, Punchy, Black and white), and lays the song under it. **Shuffle shots** gives a different pick of moments.
+
 ## Files and privacy
 
 Everything stays in one folder: `./media` (or set `CUTROOM_MEDIA=/path/to/folder`). The server only listens on localhost and only reads or writes inside that folder. Nothing is posted anywhere.

@@ -15,12 +15,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import pipeline
+from . import montage, pipeline
 from .captions import write_captions
 
 MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
 MEDIA.mkdir(parents=True, exist_ok=True)
 ALLOWED = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"} | ALLOWED
 
 app = FastAPI(title="Cutroom")
 _lock = threading.Lock()
@@ -50,10 +51,11 @@ def save(d: Path, st: dict) -> None:
 def create_project():
     pid = uuid.uuid4().hex[:12]
     d = MEDIA / pid
-    for sub in ("uploads", "work", "exports"):
+    for sub in ("uploads", "work", "exports", "music"):
         (d / sub).mkdir(parents=True)
     st = {"id": pid, "clips": [], "status": "idle", "log": [], "settings": asdict(pipeline.EditSettings()),
-          "notes": "", "captions": {}, "exports": {}, "summary": []}
+          "notes": "", "captions": {}, "exports": {}, "summary": [],
+          "style": "talking", "music": None, "montage": asdict(montage.MontageSettings())}
     save(d, st)
     return st
 
@@ -86,6 +88,25 @@ async def upload(pid: str, files: list[UploadFile]):
     return st
 
 
+@app.post("/api/projects/{pid}/music")
+async def upload_music(pid: str, file: UploadFile):
+    d = proj_dir(pid)
+    st = load(d)
+    ext = Path(file.filename or "song.mp3").suffix.lower()
+    if ext not in AUDIO:
+        raise HTTPException(400, f"Unsupported audio type: {ext}")
+    (d / "music").mkdir(exist_ok=True)
+    for old in (d / "music").iterdir():
+        old.unlink()
+    dst = d / "music" / f"song{ext}"
+    with dst.open("wb") as out:
+        while chunk := await file.read(1 << 20):
+            out.write(chunk)
+    st["music"] = dst.name
+    save(d, st)
+    return st
+
+
 class ClipOrder(BaseModel):
     clips: list[str]
 
@@ -106,6 +127,8 @@ class RunBody(BaseModel):
     notes: str = ""
     stage: str = "full"          # "full" = re-cut everything; "export" = re-render from edited captions
     srt: str | None = None       # edited captions (export stage)
+    style: str = "talking"       # "talking" = silence-cut edit; "montage" = beat-synced montage
+    montage: dict = {}
 
 
 def _log(d: Path, st: dict, msg: str) -> None:
@@ -120,7 +143,25 @@ def _job(d: Path, body: RunBody) -> None:
         st.update(settings=asdict(s), notes=body.notes, status="running", log=[], exports={})
         save(d, st)
         work, master, srt = d / "work", d / "work" / "master.mp4", d / "work" / "captions.srt"
-        if body.stage == "full" or not master.exists():
+        st["style"] = body.style
+        if body.style == "montage":
+            if not st["clips"]:
+                raise RuntimeError("Upload at least one clip first")
+            if not st.get("music"):
+                raise RuntimeError("Add a song for the montage first")
+            ms = montage.MontageSettings(**{**st.get("montage", {}), **body.montage})
+            st["montage"] = asdict(ms)
+            _log(d, st, "Finding the beat and picking shots")
+            info = montage.make_montage([d / "uploads" / c for c in st["clips"]], d / "music" / st["music"],
+                                        master, work, ms)
+            st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
+                              "cuts": info["shots"], "bpm": info["bpm"]}]
+            srt.write_text("")
+            st["transcript"] = ""
+            _log(d, st, f"Montage: {info['shots']} shots at {info['bpm']} BPM, {info['seconds']}s")
+            _log(d, st, "Writing platform captions")
+            st["captions"] = write_captions("", body.notes)
+        elif body.stage == "full" or not master.exists():
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
             parts, summary = [], []
@@ -152,7 +193,7 @@ def _job(d: Path, body: RunBody) -> None:
                 continue
             _log(d, st, f"Exporting {pipeline.PLATFORMS[plat]['label']}")
             out = d / "exports" / f"{plat}.mp4"
-            pipeline.export(master, srt if s.captions else None, out, plat, s)
+            pipeline.export(master, srt if (s.captions and body.style != "montage") else None, out, plat, s)
             st["exports"][plat] = out.name
         st["status"] = "done"
         _log(d, st, "Done")
