@@ -1,6 +1,7 @@
 """Cutroom local server. All files live under one media folder (CUTROOM_MEDIA, default ./media)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -17,12 +18,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import fx, montage, pipeline
-from .google_photos import GooglePhotos
+from .google_photos import GooglePhotos, photo_to_clip
 from .captions import suggest_titles, write_captions
 
 MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
 MEDIA.mkdir(parents=True, exist_ok=True)
 ALLOWED = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"} | ALLOWED
 
 app = FastAPI(title="Cutroom")
@@ -65,6 +67,22 @@ def clip_path(d: Path, st: dict, name: str) -> Path:
     return f
 
 
+def _reset_stale_jobs() -> None:
+    """Jobs run in threads, so none survive a restart. A project still marked running was cut off; free it."""
+    for f in MEDIA.glob("*/state.json"):
+        try:
+            st = json.loads(f.read_text())
+            if st.get("status") == "running":
+                st["status"] = "idle"
+                st.setdefault("log", []).append("Stopped when Cutroom was closed. Run it again if needed.")
+                save(f.parent, st)
+        except Exception:
+            pass
+
+
+_reset_stale_jobs()
+
+
 @app.post("/api/projects")
 def create_project():
     pid = uuid.uuid4().hex[:12]
@@ -94,14 +112,26 @@ async def upload(pid: str, files: list[UploadFile]):
     for f in files:
         name = Path(f.filename or "clip.mp4").name
         ext = Path(name).suffix.lower()
-        if ext not in ALLOWED:
+        if ext not in ALLOWED | IMAGES:
             raise HTTPException(400, f"Unsupported file type: {ext}")
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).stem)[:60] + ext
-        dst = d / "uploads" / f"{next_index(d):02d}_{safe}"
+        is_photo = ext in IMAGES
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).stem)[:60]
+        dst = d / "uploads" / f"{next_index(d):02d}_{safe}{'.img' if is_photo else ext}"
         with dst.open("wb") as out:
             while chunk := await f.read(1 << 20):
                 out.write(chunk)
+        if is_photo:  # photos become 3 s zoom clips, same as Google Photos imports
+            clip = dst.with_suffix(".mp4")
+            try:
+                await asyncio.to_thread(photo_to_clip, dst, clip)
+            except Exception:
+                clip.unlink(missing_ok=True)
+                raise HTTPException(400, f"Couldn't read the photo {name}")
+            finally:
+                dst.unlink(missing_ok=True)
+            dst = clip
         st["clips"].append(dst.name)
+        st.setdefault("meta", {})[dst.name] = {"kind": "photo" if is_photo else "video"}
     save(d, st)
     return st
 
@@ -121,6 +151,20 @@ async def upload_music(pid: str, file: UploadFile):
         while chunk := await file.read(1 << 20):
             out.write(chunk)
     st["music"] = dst.name
+    save(d, st)
+    return st
+
+
+class Skip(BaseModel):
+    skip: list[str]
+
+
+@app.put("/api/projects/{pid}/skip")
+def set_skip(pid: str, body: Skip):
+    """Clips and photos left out of the montage (unticked in the library)."""
+    d = proj_dir(pid)
+    st = load(d)
+    st["skip"] = [n for n in body.skip if n in st["clips"]]
     save(d, st)
     return st
 
@@ -252,8 +296,13 @@ def _job(d: Path, body: RunBody) -> None:
             ms = montage.MontageSettings(**{**st.get("montage", {}), **body.montage})
             st["montage"] = asdict(ms)
             _log(d, st, "Finding the beat and picking shots")
-            info = montage.make_montage([d / "uploads" / c for c in st["clips"]], d / "music" / st["music"],
-                                        master, work, ms)
+            skip, meta = set(st.get("skip", [])), st.get("meta", {})
+            use = [c for c in st["clips"] if c not in skip]
+            if not use:
+                raise RuntimeError("Tick at least one clip or photo in the library")
+            photos = {d / "uploads" / c for c in use if meta.get(c, {}).get("kind") == "photo"}
+            info = montage.make_montage([d / "uploads" / c for c in use], d / "music" / st["music"],
+                                        master, work, ms, photos=photos)
             st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
                               "cuts": info["shots"], "bpm": info["bpm"]}]
             srt.write_text("")

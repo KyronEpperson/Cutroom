@@ -33,6 +33,12 @@
   .tile:hover .ctl, .tile:focus-within .ctl { display:flex; }
   .tile .ctl button { padding:0 6px; font-size:12px; line-height:20px; background:rgba(0,0,0,.7); }
   .tile .ctl button.x:hover { background:var(--accent); }
+  .tile .pick { position:absolute; bottom:3px; right:3px; width:22px; height:22px; border-radius:50%; border:2px solid #fff; background:rgba(0,0,0,.45); color:#fff; font-size:13px; line-height:18px; text-align:center; padding:0; }
+  .tile.on .pick { background:var(--accent); border-color:var(--accent); }
+  .tile.off img { opacity:.3; filter:grayscale(1); }
+  .liberr { color:#ff6b6b; font-size:12px; margin-top:4px; }
+  section.over, .lib.over { outline:2px dashed var(--accent); outline-offset:3px; }
+  .libhint { color:var(--muted); font-size:11px; margin-top:6px; }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -66,22 +72,24 @@
 <main>
   <!-- Left: clips + auto-edit settings -->
   <section>
-    <h2>1 · Clips</h2>
-    <div class="drop" id="drop">Drop clips here or click to pick<br><small>mp4 · mov · webm · mkv</small></div>
-    <input type="file" id="file" multiple accept="video/*" hidden>
-    <div class="row" style="margin-top:8px"><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
+    <h2>1 · Photos &amp; videos</h2>
+    <input type="file" id="file" multiple accept="video/*,image/*" hidden>
+    <div class="row"><button id="addFiles">Add files</button><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
     <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
-    <div class="libhead"><span id="libCount">Library</span><span><button class="mini" id="rmPhotos" style="display:none">Remove all photos</button> <button class="mini" id="libSize">Expand</button></span></div>
+    <div class="libhead"><span id="libCount">Library</span><span><button class="mini" id="pickAll">Select all</button> <button class="mini" id="pickNone">Select none</button> <button class="mini" id="rmPhotos" style="display:none">Remove all photos</button> <button class="mini" id="libSize">Expand</button></span></div>
+    <div class="liberr" id="libErr"></div>
     <div class="lib" id="clips"></div>
+    <div class="libhint" id="libHint">Drop photos and videos onto the library or the preview to add them.</div>
+
+    <h2 style="margin-top:16px">Music</h2>
+    <div class="drop" id="songDrop">Drop a song here or click to pick<br><small id="songName">none yet · mp3 · wav · m4a</small></div>
+    <input type="file" id="songFile" accept="audio/*,video/*" hidden>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
     <div class="tabs" id="styleTabs" style="margin-bottom:6px">
       <button data-style="talking">Talking edit</button><button data-style="montage">Beat montage</button>
     </div>
     <div id="montageOpts">
-      <label>Song</label>
-      <div class="row"><button id="pickSong">Choose song</button><span id="songName" style="color:var(--muted);font-size:12px">none yet</span></div>
-      <input type="file" id="songFile" accept="audio/*,video/*" hidden>
       <label>Start the song at <output id="o_music_start"></output></label>
       <input type="range" id="music_start" min="0" max="180" step="0.5">
       <label>Montage length <output id="o_target_seconds"></output></label>
@@ -90,6 +98,8 @@
       <select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select>
       <label>Transition every <output id="o_transition_every"></output></label>
       <input type="range" id="transition_every" min="0" max="8" step="1">
+      <label>Shot order</label>
+      <select id="order"><option value="random">Random</option><option value="custom">My order (exactly as in the library)</option><option value="beatfit">My order, with small beat-fit tweaks</option></select>
       <label>Look</label>
       <select id="grade"><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select>
       <div class="row" style="margin-top:6px"><button class="mini" id="shuffle">Shuffle shots</button></div>
@@ -169,7 +179,7 @@ function setStyle(st) {
 }
 function montageSettings() {
   const m = {}; for (const k of Object.keys(MFIELDS)) m[k] = parseFloat($(k).value);
-  m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.seed = P.montage?.seed ?? 7;
+  m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.order = $("order").value; m.seed = P.montage?.seed ?? 7;
   return m;
 }
 
@@ -215,12 +225,12 @@ function render(full) {
       $(k).value = M[k]; $("o_" + k).textContent = fmt(M[k]);
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
     }
-    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade;
+    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random";
     setStyle(P.style || "talking");
     TITLES = (P.titles || []).map(t => ({ ...t })); renderTitles();
     $("srt").value = P.srt || "";
   }
-  $("songName").textContent = P.music ? "song added" : "none yet";
+  if (!/uploading|failed/.test($("songName").textContent) && !$("songName").dataset.named) $("songName").textContent = P.music ? "song added · drop another to replace" : "none yet · mp3 · wav · m4a";
   renderLibrary();
   const running = P.status === "running";
   $("go").disabled = running; $("rerender").disabled = running;
@@ -267,17 +277,19 @@ async function loadLibrary() {
 function renderLibrary() {
   if (P.clips.join("|") !== libKey) loadLibrary();
   const photos = P.clips.filter(c => LIB[c]?.kind === "photo").length, vids = P.clips.length - photos;
-  $("libCount").textContent = P.clips.length ? `Library · ${vids} video${vids === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"}` : "Library";
+  const skip = new Set(P.skip || []), used = P.clips.filter(c => !skip.has(c)).length;
+  $("libCount").textContent = P.clips.length ? `Library · ${vids} video${vids === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"} · ${used} selected` : "Library";
   $("rmPhotos").style.display = photos ? "" : "none";
   $("clips").innerHTML = P.clips.map((c, i) => {
     const it = LIB[c] || {}, e = esc(c);
-    return `<div class="tile ${playing === c ? "playing" : ""}" draggable="true" data-i="${i}" title="${e.slice(3)}" onclick="preview('uploads', this.dataset.name)" data-name="${e}">
+    return `<div class="tile ${playing === c ? "playing" : ""} ${skip.has(c) ? "off" : "on"}" draggable="true" data-i="${i}" title="${e.slice(3)}" onclick="preview('uploads', this.dataset.name)" data-name="${e}">
       <img loading="lazy" src="/api/projects/${P.id}/thumb/${encodeURIComponent(c)}" alt="">
       <span class="n">${i + 1}</span>
       <span class="meta">${it.kind === "photo" ? "📷" : "🎬"} ${it.duration ? fmtDur(it.duration) : ""}</span>
       <span class="ctl"><button title="Move earlier" onclick="event.stopPropagation();move(${i},-1)">&lt;</button><button title="Move later" onclick="event.stopPropagation();move(${i},1)">&gt;</button><button class="x" title="Remove from project" onclick="event.stopPropagation();removeClip(${i})">×</button></span>
+      <button class="pick" title="${skip.has(c) ? "Not used in the montage. Click to use it" : "Used in the montage. Click to leave it out"}" onclick="event.stopPropagation();togglePick(${i})">${skip.has(c) ? "" : "✓"}</button>
     </div>`;
-  }).join("") || `<div class="libempty" style="grid-column:1/-1">Nothing here yet. Drop clips above or add from Google Photos.</div>`;
+  }).join("") || `<div class="libempty" style="grid-column:1/-1;border:1.5px dashed var(--line);border-radius:8px;padding:40px 10px;text-align:center;cursor:pointer" onclick="$('file').click()">Drop photos and videos here or click to pick</div>`;
 }
 async function setOrder(c) { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, json("PUT", { clips: c }))) }; libKey = c.join("|"); render(false); }
 async function move(i, d) {
@@ -291,9 +303,22 @@ async function removeClip(i) {
     P = { ...P, ...(await api(`/api/projects/${P.id}/clips/${encodeURIComponent(name)}`, { method: "DELETE" })) };
     delete LIB[name]; libKey = P.clips.join("|");
     if (playing === name) { $("player").removeAttribute("src"); $("player").load(); playing = null; }
-  } catch (e) { $("status").textContent = "Couldn't remove: " + e.message; }
+  } catch (e) { libError("Couldn't remove: " + e.message); }
   render(false);
 }
+function libError(msg) { $("libErr").textContent = msg; setTimeout(() => { if ($("libErr").textContent === msg) $("libErr").textContent = ""; }, 8000); }
+async function setSkip(skip) {
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/skip`, json("PUT", { skip }))) }; }
+  catch (e) { libError("Couldn't save selection: " + e.message); }
+  render(false);
+}
+function togglePick(i) {
+  const name = P.clips[i], skip = new Set(P.skip || []);
+  skip.has(name) ? skip.delete(name) : skip.add(name);
+  setSkip([...skip]);
+}
+$("pickAll").onclick = () => setSkip([]);
+$("pickNone").onclick = () => setSkip([...P.clips]);
 let dragFrom = null;
 $("clips").addEventListener("dragstart", e => { const t = e.target.closest(".tile"); if (!t) return; dragFrom = +t.dataset.i; t.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
 $("clips").addEventListener("dragend", () => { dragFrom = null; document.querySelectorAll(".tile").forEach(t => t.classList.remove("dragging", "dropbefore")); });
@@ -312,7 +337,7 @@ $("rmPhotos").onclick = async () => {
     for (const k of Object.keys(LIB)) if (!P.clips.includes(k)) delete LIB[k];
     libKey = P.clips.join("|");
     if (playing && !P.clips.includes(playing)) { $("player").removeAttribute("src"); $("player").load(); playing = null; }
-  } catch (e) { $("status").textContent = "Couldn't remove photos: " + e.message; }
+  } catch (e) { libError("Couldn't remove photos: " + e.message); }
   render(false);
 };
 $("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $("libSize").textContent = big ? "Collapse" : "Expand"; };
@@ -320,9 +345,9 @@ $("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $
 async function upload(files) {
   if (!files.length) return;
   const fd = new FormData(); for (const f of files) fd.append("files", f);
-  $("status").textContent = `Uploading ${files.length} clip(s)…`;
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("status").textContent = "Uploaded."; }
-  catch (e) { $("status").textContent = "Upload failed: " + e.message; }
+  $("libHint").textContent = `Adding ${files.length} file(s)… photos take a second each.`;
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("libHint").textContent = `Added ${files.length} file(s). Drop more onto the library any time.`; }
+  catch (e) { $("libHint").textContent = ""; libError("Upload failed: " + e.message); }
   render(false);
 }
 
@@ -344,12 +369,18 @@ function startPoll() {
   }, 1500);
 }
 
-const drop = $("drop");
-drop.onclick = () => $("file").click();
-$("file").onchange = e => upload(e.target.files);
-drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); };
+// Files dropped from the computer onto the library get added; tile drags inside it reorder (handled above).
+$("addFiles").onclick = () => $("file").click();
+$("file").onchange = e => { upload([...e.target.files]); e.target.value = ""; };
+const isFileDrag = e => dragFrom === null && [...(e.dataTransfer?.types || [])].includes("Files");
+$("clips").addEventListener("dragover", e => { if (isFileDrag(e)) { e.preventDefault(); $("clips").classList.add("over"); } });
+$("clips").addEventListener("dragleave", e => { if (!$("clips").contains(e.relatedTarget)) $("clips").classList.remove("over"); });
+// The preview panel takes dropped files too.
+const pv = $("player").closest("section");
+pv.addEventListener("dragover", e => { if (isFileDrag(e)) { e.preventDefault(); pv.classList.add("over"); } });
+pv.addEventListener("dragleave", e => { if (!pv.contains(e.relatedTarget)) pv.classList.remove("over"); });
+pv.addEventListener("drop", e => { if (!isFileDrag(e)) return; e.preventDefault(); pv.classList.remove("over"); upload(e.dataTransfer.files); });
+$("clips").addEventListener("drop", e => { if (!isFileDrag(e)) return; e.preventDefault(); $("clips").classList.remove("over"); upload(e.dataTransfer.files); });
 $("go").onclick = () => run("full");
 document.querySelectorAll("#styleTabs button").forEach(b => b.onclick = () => setStyle(b.dataset.style));
 $("addTitle").onclick = () => { const s = TITLES.length ? TITLES[TITLES.length - 1].end + 1 : 0.5; TITLES.push({ text: "", start: s, end: s + 2, pos: "middle" }); renderTitles(); };
@@ -392,13 +423,18 @@ $("gphotos").onclick = async () => {
 $("gdisc").onclick = async () => { await api("/api/google/disconnect", { method: "POST" }); gRefresh(); };
 gRefresh();
 const alert_ = m => { $("capErr").textContent = m; };
-$("pickSong").onclick = () => $("songFile").click();
-$("songFile").onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
+const sd = $("songDrop");
+sd.onclick = () => $("songFile").click();
+sd.ondragover = e => { e.preventDefault(); sd.classList.add("over"); };
+sd.ondragleave = () => sd.classList.remove("over");
+sd.ondrop = e => { e.preventDefault(); sd.classList.remove("over"); uploadSong(e.dataTransfer.files[0]); };
+$("songFile").onchange = e => { uploadSong(e.target.files[0]); e.target.value = ""; };
+async function uploadSong(f) {
+  if (!f) return;
   const fd = new FormData(); fd.append("file", f); $("songName").textContent = "uploading…";
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, { method: "POST", body: fd })) }; $("songName").textContent = f.name; }
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, { method: "POST", body: fd })) }; $("songName").textContent = f.name + " · drop another to replace"; $("songName").dataset.named = "1"; }
   catch (err) { $("songName").textContent = "upload failed: " + err.message; }
-};
+}
 $("shuffle").onclick = () => { P.montage = { ...(P.montage || {}), seed: Math.floor(Math.random() * 1e6) }; STYLE = "montage"; run("full"); };
 $("rerender").onclick = () => run("export");
 $("saveCaps").onclick = async () => {

@@ -33,6 +33,7 @@ class MontageSettings:
     grade: str = "cinematic"
     music_start: float = 0.0        # where in the song to start
     seed: int = 7
+    order: str = "random"           # "random", "custom" (library order), "beatfit" (library order, small swaps to fit the beat)
 
 
 def _audio(path: Path, start: float = 0.0, dur: float | None = None) -> np.ndarray:
@@ -82,23 +83,57 @@ def scene_moments(clip: Path, dur: float) -> list[float]:
     return [(a + b) / 2 for a, b in zip(bounds, bounds[1:]) if b - a > 0.6]
 
 
-def plan(clips: list[Path], beats: list[float], s: MontageSettings) -> list[dict]:
+def beat_strength(song: Path, start: float, cuts: list[float]) -> list[float]:
+    """Loudness right after each cut point, 0..1. Strong hits deserve the most energetic shots."""
+    y = _audio(song, start, (cuts[-1] if cuts else 0) + 0.2)
+    win = int(0.1 * SR)
+    vals = [float(np.sqrt(np.mean(y[int(t * SR):int(t * SR) + win] ** 2))) if int(t * SR) < len(y) else 0.0 for t in cuts]
+    top = max(vals) or 1.0
+    return [v / top for v in vals]
+
+
+def fit_to_beats(seq: list[int], energy: list[float], strength: list[float]) -> list[int]:
+    """Keep the user's order but allow neighbour swaps (each shot moves at most one slot) when that puts
+    a livelier shot on a harder hit. Small nudges only, so the story order survives."""
+    seq = list(seq)
+    i = 0
+    while i < len(seq) - 1:
+        a, b = seq[i], seq[i + 1]
+        now = energy[a] * strength[i] + energy[b] * strength[i + 1]
+        swapped = energy[b] * strength[i] + energy[a] * strength[i + 1]
+        if a != b and swapped > now + 0.05:
+            seq[i], seq[i + 1] = b, a
+            i += 2  # never move the same shot twice
+        else:
+            i += 1
+    return seq
+
+
+def plan(clips: list[Path], beats: list[float], s: MontageSettings, photos: set[Path] = frozenset(),
+         song: Path | None = None) -> list[dict]:
     """Assign a clip moment to every cut, cycling through clips so the montage stays varied."""
     rng = random.Random(s.seed)
     pools = []
     for c in clips:
         dur = probe(c)["duration"]
-        moments = scene_moments(c, dur)
-        if len(moments) < 4:  # long single shot: sample evenly
+        moments = [] if c in photos else scene_moments(c, dur)
+        # Rough liveliness: photos are calm, videos with lots of shot changes are lively.
+        energy = 0.15 if c in photos else min(1.0, 0.45 + len(moments) / max(dur, 1.0))
+        if len(moments) < 4:  # long single shot or photo: sample evenly
             moments = list(np.linspace(dur * 0.1, dur * 0.9, max(4, int(dur // 2))))
         rng.shuffle(moments)
-        pools.append({"clip": c, "dur": dur, "moments": moments})
+        pools.append({"clip": c, "dur": dur, "moments": moments, "energy": energy})
+    if s.order == "random":
+        rng.shuffle(pools)
     cuts = beats[::max(1, s.beats_per_cut)]
     if cuts[0] > 0.05:
         cuts = [0.0] + cuts
+    seq = [i % len(pools) for i in range(len(cuts) - 1)]
+    if s.order == "beatfit" and song is not None and len(pools) > 1:
+        seq = fit_to_beats(seq, [p["energy"] for p in pools], beat_strength(song, s.music_start, cuts[:-1]))
     shots = []
     for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
-        pool = pools[i % len(pools)]
+        pool = pools[seq[i]]
         if not pool["moments"]:
             pool["moments"] = list(np.linspace(pool["dur"] * 0.1, pool["dur"] * 0.9, 6))
             rng.shuffle(pool["moments"])
@@ -154,11 +189,12 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
     return {"shots": len(parts), "seconds": round(total, 2)}
 
 
-def make_montage(clips: list[Path], song: Path, dst: Path, work: Path, s: MontageSettings) -> dict:
+def make_montage(clips: list[Path], song: Path, dst: Path, work: Path, s: MontageSettings,
+                 photos: set[Path] = frozenset()) -> dict:
     beats = detect_beats(song, s.music_start, s.target_seconds)
     if len(beats) < 3:
         raise RuntimeError("Couldn't find a beat in that part of the song")
-    shots = plan(clips, beats, s)
+    shots = plan(clips, beats, s, photos, song)
     info = render(shots, song, dst, work, s)
     bpm = 60 / float(np.median(np.diff(beats)))
     return {**info, "bpm": round(bpm)}
