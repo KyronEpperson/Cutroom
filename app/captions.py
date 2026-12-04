@@ -47,3 +47,39 @@ def write_captions(transcript: str, notes: str = "") -> dict:
     if resp.stop_reason == "refusal" or resp.parsed_output is None:
         return {k: "" for k in ("tiktok", "instagram", "x")} | {"error": "Model declined; write these by hand."}
     return resp.parsed_output.model_dump()
+
+
+class Title(BaseModel):
+    text: str
+    start: float
+    end: float
+
+
+class TitlePlan(BaseModel):
+    titles: list[Title]
+
+
+TITLE_PROMPT = """You place big one- or two-word titles in a short vertical video, the kind that sit huge behind the creator.
+Pick 1 to 4 moments that deserve a title (a topic change, a punchline, a place, a reveal). Each title shows for 1.5 to 3 seconds.
+Use the caption timings to place them. Titles are 1-2 words, all impact, no punctuation. The video is {dur:.1f} seconds long.
+
+<notes>{notes}</notes>
+<captions_srt>{srt}</captions_srt>"""
+
+
+def suggest_titles(srt: str, notes: str, dur: float) -> list[dict]:
+    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+        return []
+    try:
+        resp = anthropic.Anthropic().messages.parse(
+            model=MODEL, max_tokens=4000, output_config={"effort": "low"},
+            messages=[{"role": "user", "content": TITLE_PROMPT.format(
+                dur=dur, notes=notes or "(none)", srt=srt or "(no speech)")}],
+            output_format=TitlePlan,
+        )
+    except anthropic.APIError:
+        return []
+    if resp.stop_reason == "refusal" or resp.parsed_output is None:
+        return []
+    return [{"text": t.text, "start": round(max(0, t.start), 2), "end": round(min(dur, t.end), 2), "pos": "middle"}
+            for t in resp.parsed_output.titles if t.end > t.start]

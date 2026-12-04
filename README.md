@@ -38,6 +38,10 @@ The first auto-edit with captions on downloads the Whisper model you picked (`sm
 
 Switch to **Beat montage**, add a song, and hit Auto-edit. Cutroom finds the beat, picks varied moments from your clips (using shot changes), cuts on every beat (or every 2 or 4), drops in strip, slide and zoom transitions, applies a look (Cinematic, Warm, Punchy, Black and white), and lays the song under it. **Shuffle shots** gives a different pick of moments.
 
+## Big titles behind you
+
+In **Tweak & export**, add a title (a word or two), its start and end time, and top, middle or low. Cutroom cuts you out of the frame and puts the title behind you, with a pop-in and a quick punch-in zoom. **Suggest with AI** picks moments and words from your captions. Works with both styles. The cutout model (MediaPipe, about 250 KB) downloads on first use.
+
 ## Files and privacy
 
 Everything stays in one folder: `./media` (or set `CUTROOM_MEDIA=/path/to/folder`). The server only listens on localhost and only reads or writes inside that folder. Nothing is posted anywhere.

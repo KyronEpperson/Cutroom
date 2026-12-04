@@ -15,8 +15,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import montage, pipeline
-from .captions import write_captions
+from . import fx, montage, pipeline
+from .captions import suggest_titles, write_captions
 
 MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
 MEDIA.mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,7 @@ def create_project():
         (d / sub).mkdir(parents=True)
     st = {"id": pid, "clips": [], "status": "idle", "log": [], "settings": asdict(pipeline.EditSettings()),
           "notes": "", "captions": {}, "exports": {}, "summary": [],
-          "style": "talking", "music": None, "montage": asdict(montage.MontageSettings())}
+          "style": "talking", "music": None, "titles": [], "montage": asdict(montage.MontageSettings())}
     save(d, st)
     return st
 
@@ -129,6 +129,7 @@ class RunBody(BaseModel):
     srt: str | None = None       # edited captions (export stage)
     style: str = "talking"       # "talking" = silence-cut edit; "montage" = beat-synced montage
     montage: dict = {}
+    titles: list[dict] | None = None   # big titles behind the subject
 
 
 def _log(d: Path, st: dict, msg: str) -> None:
@@ -144,7 +145,7 @@ def _job(d: Path, body: RunBody) -> None:
         save(d, st)
         work, master, srt = d / "work", d / "work" / "master.mp4", d / "work" / "captions.srt"
         st["style"] = body.style
-        if body.style == "montage":
+        if body.style == "montage" and (body.stage == "full" or not master.exists()):
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
             if not st.get("music"):
@@ -161,7 +162,7 @@ def _job(d: Path, body: RunBody) -> None:
             _log(d, st, f"Montage: {info['shots']} shots at {info['bpm']} BPM, {info['seconds']}s")
             _log(d, st, "Writing platform captions")
             st["captions"] = write_captions("", body.notes)
-        elif body.stage == "full" or not master.exists():
+        elif body.style != "montage" and (body.stage == "full" or not master.exists()):
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
             parts, summary = [], []
@@ -188,12 +189,22 @@ def _job(d: Path, body: RunBody) -> None:
             st["captions"] = write_captions(transcript, body.notes)
         elif body.srt is not None:
             srt.write_text(body.srt)
+        if body.titles is not None:
+            st["titles"] = body.titles
+        final = master
+        if [t for t in st.get("titles", []) if str(t.get("text", "")).strip()]:
+            _log(d, st, "Placing titles behind you")
+            try:
+                fx.apply_titles(master, work / "master_titled.mp4", st["titles"], log=lambda m: _log(d, st, m))
+                final = work / "master_titled.mp4"
+            except Exception as e:
+                _log(d, st, f"Titles skipped: {e}")
         for plat in s.platforms:
             if plat not in pipeline.PLATFORMS:
                 continue
             _log(d, st, f"Exporting {pipeline.PLATFORMS[plat]['label']}")
             out = d / "exports" / f"{plat}.mp4"
-            pipeline.export(master, srt if (s.captions and body.style != "montage") else None, out, plat, s)
+            pipeline.export(final, srt if (s.captions and body.style != "montage") else None, out, plat, s)
             st["exports"][plat] = out.name
         st["status"] = "done"
         _log(d, st, "Done")
@@ -232,6 +243,16 @@ def regen(pid: str):
     st["captions"] = write_captions(st.get("transcript", ""), st.get("notes", ""))
     save(d, st)
     return st
+
+
+@app.post("/api/projects/{pid}/titles/suggest")
+def titles_suggest(pid: str):
+    d = proj_dir(pid)
+    st = load(d)
+    srt = d / "work" / "captions.srt"
+    master = d / "work" / "master.mp4"
+    dur = pipeline.probe(master)["duration"] if master.exists() else 15.0
+    return {"titles": suggest_titles(srt.read_text() if srt.exists() else "", st.get("notes", ""), dur)}
 
 
 @app.get("/api/projects/{pid}/file/{kind}/{name}")
