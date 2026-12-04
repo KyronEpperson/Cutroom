@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import threading
 import traceback
 import uuid
@@ -49,6 +50,21 @@ def save(d: Path, st: dict) -> None:
         tmp.replace(d / "state.json")
 
 
+def next_index(d: Path) -> int:
+    """Next free NN_ prefix in uploads (counting clips would reuse a number after a delete and overwrite a file)."""
+    nums = [int(m.group(1)) for f in (d / "uploads").iterdir() if (m := re.match(r"(\d+)_", f.name))]
+    return max(nums, default=-1) + 1
+
+
+def clip_path(d: Path, st: dict, name: str) -> Path:
+    if name not in st["clips"]:
+        raise HTTPException(404, "No such clip")
+    f = (d / "uploads" / name).resolve()
+    if f.parent != (d / "uploads").resolve():
+        raise HTTPException(404, "No such clip")
+    return f
+
+
 @app.post("/api/projects")
 def create_project():
     pid = uuid.uuid4().hex[:12]
@@ -81,7 +97,7 @@ async def upload(pid: str, files: list[UploadFile]):
         if ext not in ALLOWED:
             raise HTTPException(400, f"Unsupported file type: {ext}")
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).stem)[:60] + ext
-        dst = d / "uploads" / f"{len(st['clips']):02d}_{safe}"
+        dst = d / "uploads" / f"{next_index(d):02d}_{safe}"
         with dst.open("wb") as out:
             while chunk := await f.read(1 << 20):
                 out.write(chunk)
@@ -121,6 +137,67 @@ def reorder(pid: str, body: ClipOrder):
         raise HTTPException(400, "Order must contain the same clips")
     st["clips"] = body.clips
     save(d, st)
+    return st
+
+
+# ---- Library: thumbnails, details, remove ----
+@app.get("/api/projects/{pid}/library")
+def library(pid: str):
+    d = proj_dir(pid)
+    st = load(d)
+    meta, changed = st.setdefault("meta", {}), False
+    items = []
+    for name in st["clips"]:
+        m = meta.get(name) or {}
+        if "duration" not in m:
+            try:
+                info = pipeline.probe(d / "uploads" / name)
+                m["duration"] = round(info["duration"], 2)
+                if "kind" not in m:  # photos imported before kinds were recorded: 3 s silent zoom clips
+                    photo = "_gphotos_" in name and not info["has_audio"] and abs(info["duration"] - 3) < 0.05
+                    m["kind"] = "photo" if photo else "video"
+            except Exception:
+                m["duration"] = 0
+            meta[name], changed = m, True
+        items.append({"name": name, "kind": m.get("kind", "video"), "duration": m["duration"]})
+    if changed:
+        save(d, st)
+    return {"items": items}
+
+
+@app.get("/api/projects/{pid}/thumb/{name}")
+def thumb(pid: str, name: str):
+    d = proj_dir(pid)
+    src = clip_path(d, load(d), name)
+    tdir = d / "work" / "thumbs"
+    tdir.mkdir(parents=True, exist_ok=True)
+    out = tdir / (name + ".jpg")
+    if not out.exists():
+        tmp = tdir / f"{name}.{uuid.uuid4().hex[:6]}.jpg"
+        for ss in ("1", "0"):  # 1s in skips black first frames; very short clips fall back to the start
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", ss, "-i", str(src), "-frames:v", "1",
+                            "-vf", "scale=320:320:force_original_aspect_ratio=increase,crop=320:320", str(tmp)])
+            if tmp.exists() and tmp.stat().st_size:
+                tmp.replace(out)
+                break
+    if not out.exists():
+        raise HTTPException(404, "No thumbnail")
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.delete("/api/projects/{pid}/clips/{name}")
+def remove_clip(pid: str, name: str):
+    """Removes a clip or photo from this project and deletes its local copy. Never touches Google Photos."""
+    d = proj_dir(pid)
+    st = load(d)
+    if st["status"] == "running":
+        raise HTTPException(409, "Wait for the current job to finish")
+    f = clip_path(d, st, name)
+    st["clips"].remove(name)
+    st.get("meta", {}).pop(name, None)
+    save(d, st)
+    for p in (f, f.with_suffix(".img"), d / "work" / "thumbs" / (name + ".jpg")):
+        p.unlink(missing_ok=True)
     return st
 
 
@@ -314,9 +391,12 @@ def _gp_import(d: Path, sid: str) -> None:
         _log(d, st, f"Importing {len(items)} item(s) from Google Photos")
         for it in items:
             st = load(d)
-            f = GP.download(it, d / "uploads", len(st["clips"]), log=lambda m: _log(d, st, m))
+            f = GP.download(it, d / "uploads", next_index(d), log=lambda m: _log(d, st, m))
             if f:
                 st["clips"].append(f.name)
+                mime = it.get("mediaFile", {}).get("mimeType", "")
+                is_photo = not (mime.startswith("video/") or it.get("type") == "VIDEO")
+                st.setdefault("meta", {})[f.name] = {"kind": "photo" if is_photo else "video"}
                 _log(d, st, f"Added {f.name[3:]}")
         st = load(d)
         st["status"] = "idle"

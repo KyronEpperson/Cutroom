@@ -18,9 +18,22 @@
   h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 10px; }
   .drop { border:1.5px dashed var(--line); border-radius:8px; padding:22px; text-align:center; color:var(--muted); cursor:pointer; }
   .drop.over { border-color:var(--accent); color:var(--text); }
-  ul.clips { list-style:none; padding:0; margin:10px 0 0; }
-  ul.clips li { display:flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; font-size:13px; }
-  ul.clips li span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .libhead { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; font-size:12px; color:var(--muted); }
+  .lib { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; max-height:380px; overflow:auto; padding-right:2px; }
+  .lib.big { max-height:none; }
+  .tile { position:relative; aspect-ratio:1; border-radius:6px; overflow:hidden; background:#0f1115; border:1.5px solid transparent; cursor:pointer; }
+  .tile img { width:100%; height:100%; object-fit:cover; display:block; }
+  .tile.playing { border-color:var(--accent); }
+  .tile.dragging { opacity:.35; }
+  .tile.dropbefore { box-shadow:-3px 0 0 var(--accent); }
+  .tile .n, .tile .meta { position:absolute; font-size:10px; background:rgba(0,0,0,.65); padding:1px 5px; border-radius:4px; }
+  .tile .n { top:4px; left:4px; }
+  .tile .meta { bottom:4px; left:4px; }
+  .tile .ctl { position:absolute; top:3px; right:3px; display:none; gap:2px; }
+  .tile:hover .ctl, .tile:focus-within .ctl { display:flex; }
+  .tile .ctl button { padding:0 6px; font-size:12px; line-height:20px; background:rgba(0,0,0,.7); }
+  .tile .ctl button.x:hover { background:var(--accent); }
+  .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
   input[type=range] { width:100%; accent-color:var(--accent); }
@@ -58,7 +71,8 @@
     <input type="file" id="file" multiple accept="video/*" hidden>
     <div class="row" style="margin-top:8px"><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
     <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
-    <ul class="clips" id="clips"></ul>
+    <div class="libhead"><span id="libCount">Library</span><button class="mini" id="libSize">Expand</button></div>
+    <div class="lib" id="clips"></div>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
     <div class="tabs" id="styleTabs" style="margin-bottom:6px">
@@ -207,9 +221,7 @@ function render(full) {
     $("srt").value = P.srt || "";
   }
   $("songName").textContent = P.music ? "song added" : "none yet";
-  $("clips").innerHTML = P.clips.map((c, i) => `<li><span title="${c}">${c.slice(3)}</span>
-    <button class="mini" onclick="move(${i},-1)">↑</button><button class="mini" onclick="move(${i},1)">↓</button>
-    <button class="mini" onclick="preview('uploads','${c}')">▶</button></li>`).join("");
+  renderLibrary();
   const running = P.status === "running";
   $("go").disabled = running; $("rerender").disabled = running;
   $("go").textContent = running ? "Working…" : "Auto-edit";
@@ -235,14 +247,63 @@ function renderCaps() {
   }
 }
 
+let playing = null;
 function preview(kind, name, tab) {
-  current = tab || null; $("player").src = fileUrl(kind, name); $("player").play().catch(() => {}); render(false);
+  current = tab || null; playing = kind === "uploads" ? name : null;
+  $("player").src = fileUrl(kind, name); $("player").play().catch(() => {}); render(false);
 }
 
+// ---- Library grid: every clip and photo in the project ----
+let LIB = {}, libKey = "";
+const esc = s => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const fmtDur = s => s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : `${(+s).toFixed(s < 10 ? 1 : 0)}s`;
+async function loadLibrary() {
+  const key = P.clips.join("|");
+  if (key === libKey) return;
+  libKey = key;
+  try { for (const it of (await api(`/api/projects/${P.id}/library`)).items) LIB[it.name] = it; } catch {}
+  renderLibrary();
+}
+function renderLibrary() {
+  if (P.clips.join("|") !== libKey) loadLibrary();
+  const photos = P.clips.filter(c => LIB[c]?.kind === "photo").length, vids = P.clips.length - photos;
+  $("libCount").textContent = P.clips.length ? `Library · ${vids} video${vids === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"}` : "Library";
+  $("clips").innerHTML = P.clips.map((c, i) => {
+    const it = LIB[c] || {}, e = esc(c);
+    return `<div class="tile ${playing === c ? "playing" : ""}" draggable="true" data-i="${i}" title="${e.slice(3)}" onclick="preview('uploads', this.dataset.name)" data-name="${e}">
+      <img loading="lazy" src="/api/projects/${P.id}/thumb/${encodeURIComponent(c)}" alt="">
+      <span class="n">${i + 1}</span>
+      <span class="meta">${it.kind === "photo" ? "📷" : "🎬"} ${it.duration ? fmtDur(it.duration) : ""}</span>
+      <span class="ctl"><button title="Move earlier" onclick="event.stopPropagation();move(${i},-1)">&lt;</button><button title="Move later" onclick="event.stopPropagation();move(${i},1)">&gt;</button><button class="x" title="Remove from project" onclick="event.stopPropagation();removeClip(${i})">×</button></span>
+    </div>`;
+  }).join("") || `<div class="libempty" style="grid-column:1/-1">Nothing here yet. Drop clips above or add from Google Photos.</div>`;
+}
+async function setOrder(c) { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, json("PUT", { clips: c }))) }; libKey = c.join("|"); render(false); }
 async function move(i, d) {
   const c = [...P.clips], j = i + d; if (j < 0 || j >= c.length) return;
-  [c[i], c[j]] = [c[j], c[i]]; P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, json("PUT", { clips: c }))) }; render(false);
+  [c[i], c[j]] = [c[j], c[i]]; await setOrder(c);
 }
+async function removeClip(i) {
+  const name = P.clips[i], it = LIB[name] || {};
+  if (!confirm(`Remove this ${it.kind === "photo" ? "photo" : "clip"} from the project?\n\n${name.slice(3)}\n\nIt's deleted from Cutroom on this PC. Your Google Photos library isn't touched.`)) return;
+  try {
+    P = { ...P, ...(await api(`/api/projects/${P.id}/clips/${encodeURIComponent(name)}`, { method: "DELETE" })) };
+    delete LIB[name]; libKey = P.clips.join("|");
+    if (playing === name) { $("player").removeAttribute("src"); $("player").load(); playing = null; }
+  } catch (e) { $("status").textContent = "Couldn't remove: " + e.message; }
+  render(false);
+}
+let dragFrom = null;
+$("clips").addEventListener("dragstart", e => { const t = e.target.closest(".tile"); if (!t) return; dragFrom = +t.dataset.i; t.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+$("clips").addEventListener("dragend", () => { dragFrom = null; document.querySelectorAll(".tile").forEach(t => t.classList.remove("dragging", "dropbefore")); });
+$("clips").addEventListener("dragover", e => { if (dragFrom === null) return; e.preventDefault(); document.querySelectorAll(".tile").forEach(t => t.classList.remove("dropbefore")); e.target.closest(".tile")?.classList.add("dropbefore"); });
+$("clips").addEventListener("drop", e => {
+  if (dragFrom === null) return; e.preventDefault();
+  const t = e.target.closest(".tile"); const to = t ? +t.dataset.i : P.clips.length;
+  const c = [...P.clips]; const [x] = c.splice(dragFrom, 1); c.splice(to > dragFrom ? to - 1 : to, 0, x);
+  dragFrom = null; if (c.join("|") !== P.clips.join("|")) setOrder(c); else render(false);
+});
+$("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $("libSize").textContent = big ? "Collapse" : "Expand"; };
 
 async function upload(files) {
   if (!files.length) return;
