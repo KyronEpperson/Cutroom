@@ -71,7 +71,7 @@
     <input type="file" id="file" multiple accept="video/*" hidden>
     <div class="row" style="margin-top:8px"><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
     <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
-    <div class="libhead"><span id="libCount">Library</span><button class="mini" id="libSize">Expand</button></div>
+    <div class="libhead"><span id="libCount">Library</span><span><button class="mini" id="rmPhotos" style="display:none">Remove all photos</button> <button class="mini" id="libSize">Expand</button></span></div>
     <div class="lib" id="clips"></div>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
@@ -268,6 +268,7 @@ function renderLibrary() {
   if (P.clips.join("|") !== libKey) loadLibrary();
   const photos = P.clips.filter(c => LIB[c]?.kind === "photo").length, vids = P.clips.length - photos;
   $("libCount").textContent = P.clips.length ? `Library · ${vids} video${vids === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"}` : "Library";
+  $("rmPhotos").style.display = photos ? "" : "none";
   $("clips").innerHTML = P.clips.map((c, i) => {
     const it = LIB[c] || {}, e = esc(c);
     return `<div class="tile ${playing === c ? "playing" : ""}" draggable="true" data-i="${i}" title="${e.slice(3)}" onclick="preview('uploads', this.dataset.name)" data-name="${e}">
@@ -303,6 +304,17 @@ $("clips").addEventListener("drop", e => {
   const c = [...P.clips]; const [x] = c.splice(dragFrom, 1); c.splice(to > dragFrom ? to - 1 : to, 0, x);
   dragFrom = null; if (c.join("|") !== P.clips.join("|")) setOrder(c); else render(false);
 });
+$("rmPhotos").onclick = async () => {
+  const n = P.clips.filter(c => LIB[c]?.kind === "photo").length;
+  if (!confirm(`Remove all ${n} photos from this project?\n\nVideos stay. They're deleted from Cutroom on this PC only. Your Google Photos library isn't touched.`)) return;
+  try {
+    P = { ...P, ...(await api(`/api/projects/${P.id}/photos`, { method: "DELETE" })) };
+    for (const k of Object.keys(LIB)) if (!P.clips.includes(k)) delete LIB[k];
+    libKey = P.clips.join("|");
+    if (playing && !P.clips.includes(playing)) { $("player").removeAttribute("src"); $("player").load(); playing = null; }
+  } catch (e) { $("status").textContent = "Couldn't remove photos: " + e.message; }
+  render(false);
+};
 $("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $("libSize").textContent = big ? "Collapse" : "Expand"; };
 
 async function upload(files) {

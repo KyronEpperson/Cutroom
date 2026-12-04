@@ -201,6 +201,26 @@ def remove_clip(pid: str, name: str):
     return st
 
 
+@app.delete("/api/projects/{pid}/photos")
+def remove_photos(pid: str):
+    """Removes every photo from this project (local copies only). Videos stay. Never touches Google Photos."""
+    library(pid)  # makes sure every clip has a recorded kind
+    d = proj_dir(pid)
+    st = load(d)
+    if st["status"] == "running":
+        raise HTTPException(409, "Wait for the current job to finish")
+    meta = st.get("meta", {})
+    photos = [n for n in st["clips"] if meta.get(n, {}).get("kind") == "photo"]
+    for name in photos:
+        f = clip_path(d, st, name)
+        for p in (f, f.with_suffix(".img"), d / "work" / "thumbs" / (name + ".jpg")):
+            p.unlink(missing_ok=True)
+        meta.pop(name, None)
+    st["clips"] = [n for n in st["clips"] if n not in photos]
+    save(d, st)
+    return st
+
+
 class RunBody(BaseModel):
     settings: dict = {}
     notes: str = ""
