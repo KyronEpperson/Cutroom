@@ -13,6 +13,7 @@ class PlatformCaptions(BaseModel):
     tiktok: str
     instagram: str
     x: str
+    youtube: str
 
 
 PROMPT = """You write social captions for a creator's short vertical video.
@@ -21,6 +22,7 @@ Write one caption per platform, in the creator's voice, based on the transcript 
 - TikTok: hooky first line, casual, 3-5 relevant hashtags at the end. Under 300 characters.
 - Instagram: a strong first line, 1-3 short lines of context, a call to action, 5-8 hashtags. Under 1,000 characters.
 - X: one punchy line, at most 1 hashtag, under 270 characters.
+- YouTube Shorts: a title line under 90 characters (with #Shorts at the end), then a blank line, then 1-3 sentences of description and 3-5 hashtags.
 
 Don't invent facts that aren't in the transcript or notes. No emojis unless the notes ask for them.
 
@@ -30,7 +32,7 @@ Don't invent facts that aren't in the transcript or notes. No emojis unless the 
 
 def write_captions(transcript: str, notes: str = "") -> dict:
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-        return {k: "" for k in ("tiktok", "instagram", "x")} | {
+        return {k: "" for k in ("tiktok", "instagram", "x", "youtube")} | {
             "error": "Set ANTHROPIC_API_KEY to generate captions."}
     client = anthropic.Anthropic()
     try:
@@ -43,9 +45,9 @@ def write_captions(transcript: str, notes: str = "") -> dict:
             output_format=PlatformCaptions,
         )
     except anthropic.APIError as e:
-        return {k: "" for k in ("tiktok", "instagram", "x")} | {"error": f"Caption request failed: {e}"}
+        return {k: "" for k in ("tiktok", "instagram", "x", "youtube")} | {"error": f"Caption request failed: {e}"}
     if resp.stop_reason == "refusal" or resp.parsed_output is None:
-        return {k: "" for k in ("tiktok", "instagram", "x")} | {"error": "Model declined; write these by hand."}
+        return {k: "" for k in ("tiktok", "instagram", "x", "youtube")} | {"error": "Model declined; write these by hand."}
     return resp.parsed_output.model_dump()
 
 

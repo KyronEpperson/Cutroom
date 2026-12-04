@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -21,12 +21,13 @@ GRADES = {
     "punchy": "eq=contrast=1.15:saturation=1.25:gamma=0.95,unsharp=5:5:0.6",
     "mono": "hue=s=0,eq=contrast=1.2,vignette=PI/5",
 }
+GROUP = 40  # shots per render pass
 TRANSITIONS = ["hlslice", "vuslice", "slideleft", "slideup", "smoothleft", "hrslice", "zoomin", "fadewhite", "vdslice"]
 
 
 @dataclass
 class MontageSettings:
-    target_seconds: float = 15.0
+    target_seconds: float = 15.0      # 0 = full length: every picked song, start to end
     beats_per_cut: int = 1          # 1 = cut on every beat, 2 = every other beat
     transition_every: int = 4       # add a transition every N cuts (0 = hard cuts only)
     transition_seconds: float = 0.2
@@ -128,6 +129,10 @@ def plan(clips: list[Path], beats: list[float], s: MontageSettings, photos: set[
     cuts = beats[::max(1, s.beats_per_cut)]
     if cuts[0] > 0.05:
         cuts = [0.0] + cuts
+    if beats[-1] > cuts[-1] + 0.15:
+        cuts.append(beats[-1])  # keep the end of the music
+    # Snap to whole frames so hundreds of shots don't drift off the beat through rounding.
+    cuts = sorted({round(c * FPS) / FPS for c in cuts})
     seq = [i % len(pools) for i in range(len(cuts) - 1)]
     if s.order == "beatfit" and song is not None and len(pools) > 1:
         seq = fit_to_beats(seq, [p["energy"] for p in pools], beat_strength(song, s.music_start, cuts[:-1]))
@@ -139,7 +144,7 @@ def plan(clips: list[Path], beats: list[float], s: MontageSettings, photos: set[
             rng.shuffle(pool["moments"])
         mid = pool["moments"].pop()
         length = b - a
-        start = min(max(0.0, mid - length / 2), max(0.0, pool["dur"] - length - 0.05))
+        start = min(max(0.0, mid - length / 2), max(0.0, pool["dur"] - length - s.transition_seconds - 0.05))
         shots.append({"clip": pool["clip"], "start": round(start, 3), "length": round(length, 3)})
     return shots
 
@@ -154,47 +159,92 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
         extra = td if s.transition_every and (i + 1) % s.transition_every == 0 else 0
         p = work / f"shot_{i:03d}.mp4"
         run(["ffmpeg", "-y", "-hide_banner", "-ss", str(sh["start"]), "-i", str(sh["clip"]),
-             "-t", f"{sh['length'] + extra:.3f}", "-an",
-             "-vf", f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},{grade}",
+             "-frames:v", str(round((sh["length"] + extra) * FPS)), "-an",
+             "-vf", f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},{grade},tpad=stop_mode=clone:stop=-1",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(p)])
         parts.append((p, sh["length"], extra))
 
-    # Chain shots: hard cuts by concat, transitions by xfade at the planned boundaries.
-    inputs, chain, label, t = [], [], None, 0.0
-    for i, (p, length, extra) in enumerate(parts):
-        inputs += ["-i", str(p)]
-        chain.append(f"[{i}:v]settb=1/30000,setpts=PTS-STARTPTS[n{i}]")  # xfade needs matching timebases
-        cur = f"[n{i}]"
-        if label is None:
-            label, t = cur, length
-            continue
-        prev_extra = parts[i - 1][2]
-        out = f"[v{i}]"
-        if prev_extra:
-            chain.append(f"{label}{cur}xfade=transition={rng.choice(TRANSITIONS)}:duration={td}:offset={t:.3f}{out}")
-        else:
-            chain.append(f"{label}{cur}concat=n=2:v=1:a=0,settb=1/30000{out}")
-        label, t = out, t + length
-    total = t
+    # Chain shots in groups (a full song can mean hundreds of cuts, too many for one ffmpeg command):
+    # inside a group, hard cuts by concat and transitions by xfade; groups are then joined end to end.
+    groups, total = [], 0.0
+    for g0 in range(0, len(parts), GROUP):
+        grp = parts[g0:g0 + GROUP]
+        inputs, chain, label, t = [], [], None, 0.0
+        for i, (p, length, extra) in enumerate(grp):
+            inputs += ["-i", str(p)]
+            chain.append(f"[{i}:v]settb=1/30000,setpts=PTS-STARTPTS[n{i}]")  # xfade needs matching timebases
+            cur = f"[n{i}]"
+            if label is None:
+                label, t = cur, length
+                continue
+            out = f"[v{i}]"
+            if grp[i - 1][2]:
+                chain.append(f"{label}{cur}xfade=transition={rng.choice(TRANSITIONS)}:duration={td}:offset={t:.3f}{out}")
+            else:
+                chain.append(f"{label}{cur}concat=n=2:v=1:a=0,settb=1/30000{out}")
+            label, t = out, t + length
+        gpath = work / f"group_{len(groups):03d}.mp4"
+        filt = ";".join(chain + [f"{label}trim=duration={t:.3f},setpts=PTS-STARTPTS[vout]"])
+        run(["ffmpeg", "-y", "-hide_banner", *inputs, "-filter_complex", filt, "-map", "[vout]",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), str(gpath)])
+        groups.append(gpath)
+        total += t
     song_dur = probe(song)["duration"]
-    if s.music_start + total > song_dur:
+    if s.music_start + total > song_dur + 0.05:
         raise RuntimeError("Song is shorter than the montage; pick an earlier start or shorter length")
-    filt = ";".join(chain + [f"{label}null[vout]"])
-    vmap = "[vout]"
-    run(["ffmpeg", "-y", "-hide_banner", *inputs, "-ss", str(s.music_start), "-i", str(song),
-         "-filter_complex", filt + f";[{len(parts)}:a]atrim=0:{total:.3f},afade=t=out:st={max(0, total - 0.6):.3f}:d=0.6[aout]",
-         "-map", vmap, "-map", "[aout]", "-t", f"{total:.3f}",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+    lst = work / "groups.txt"
+    lst.write_text("".join(f"file '{g.resolve().as_posix()}'\n" for g in groups))
+    run(["ffmpeg", "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(lst),
+         "-ss", str(s.music_start), "-i", str(song),
+         "-filter_complex", f"[1:a]atrim=0:{total:.3f},afade=t=out:st={max(0, total - 0.6):.3f}:d=0.6[aout]",
+         "-map", "0:v", "-map", "[aout]", "-t", f"{total:.3f}", "-c:v", "copy",
          "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(dst)])
+    vdur = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration",
+                                 "-of", "csv=p=0", str(dst)], capture_output=True, text=True).stdout.strip() or 0)
+    if vdur < total - 0.5:
+        raise RuntimeError(f"Montage video came out short ({vdur:.1f}s of {total:.1f}s); please report this")
+    for f in [*work.glob("shot_*.mp4"), *groups, lst]:
+        f.unlink(missing_ok=True)
     return {"shots": len(parts), "seconds": round(total, 2)}
 
 
-def make_montage(clips: list[Path], song: Path, dst: Path, work: Path, s: MontageSettings,
+def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: Path, s: MontageSettings,
                  photos: set[Path] = frozenset()) -> dict:
-    beats = detect_beats(song, s.music_start, s.target_seconds)
+    """Songs play back to back (the start offset applies to the first one). Each song gets its own beat
+    grid, so cuts stay on the beat when the tempo changes between songs."""
+    songs = [songs] if isinstance(songs, Path) else list(songs)
+    beats, parts, offset, bpms = [], [], 0.0, []
+    for i, song in enumerate(songs):
+        start = s.music_start if i == 0 else 0.0
+        avail = probe(song)["duration"] - start
+        if avail < 1:
+            if i == 0:
+                raise RuntimeError("The song start is past the end of the song")
+            continue
+        length = avail if s.target_seconds <= 0 else min(avail, s.target_seconds - offset)
+        if length < 1:
+            break
+        b = detect_beats(song, start, length)
+        if len(b) >= 2:
+            bpms.append(60 / float(np.median(np.diff(b))))
+        beats += [offset] + [offset + x for x in b if 0.15 < x < length - 0.15]  # a cut where each song starts
+        parts.append((song, start, length))
+        offset += length
     if len(beats) < 3:
         raise RuntimeError("Couldn't find a beat in that part of the song")
-    shots = plan(clips, beats, s, photos, song)
-    info = render(shots, song, dst, work, s)
-    bpm = 60 / float(np.median(np.diff(beats)))
-    return {**info, "bpm": round(bpm)}
+    if offset - beats[-1] > 0.15:
+        beats.append(offset)  # use the tail up to the end of the music
+    # One continuous music bed, with tiny fades so song changes don't click.
+    mix = work / "music_mix.wav"
+    ins, fl = [], []
+    for i, (song, start, length) in enumerate(parts):
+        ins += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(song)]
+        fl.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.03,"
+                  f"afade=t=out:st={max(0, length - 0.05):.3f}:d=0.05[a{i}]")
+    fl.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]")
+    run(["ffmpeg", "-y", "-hide_banner", *ins, "-filter_complex", ";".join(fl), "-map", "[out]", str(mix)])
+    s0 = replace(s, music_start=0.0)
+    shots = plan(clips, beats, s0, photos, mix)
+    info = render(shots, mix, dst, work, s0)
+    mix.unlink(missing_ok=True)
+    return {**info, "bpm": round(float(np.median(bpms))) if bpms else 0, "songs": len(parts)}

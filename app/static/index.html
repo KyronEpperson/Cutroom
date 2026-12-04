@@ -117,7 +117,8 @@
       <label>Start the song at <output id="o_music_start"></output></label>
       <input type="range" id="music_start" min="0" max="180" step="0.5">
       <label>Montage length <output id="o_target_seconds"></output></label>
-      <input type="range" id="target_seconds" min="5" max="60" step="1">
+      <div class="chk" style="margin-bottom:4px"><input type="checkbox" id="fullLen"> Full length (every picked song, start to end)</div>
+      <input type="range" id="target_seconds" min="5" max="180" step="1">
       <label>Cut speed</label>
       <select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select>
       <label>Transition every <output id="o_transition_every"></output></label>
@@ -181,7 +182,7 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-const LIMITS = { tiktok: 2200, instagram: 2200, x: 280 };
+const LIMITS = { tiktok: 2200, instagram: 2200, x: 280, youtube: 5000 };
 const FIELDS = { silence_db: v => v + " dB", min_silence: v => v + " s", pad: v => v + " s", crop_x: v => (+v === .5 ? "center" : (+v * 100).toFixed(0) + "%"),
   trim_start: v => v + " s", trim_end: v => v + " s", loudness_lufs: v => v + " LUFS" };
 let P = null, PLATS = {}, current = null, poll = null, STYLE = "talking", TITLES = [];
@@ -201,8 +202,15 @@ function setStyle(st) {
   $("montageOpts").style.display = st === "montage" ? "" : "none";
   $("talkOpts").style.display = st === "montage" ? "none" : "";
 }
+function syncFull() {
+  const full = $("fullLen").checked;
+  $("target_seconds").disabled = full; $("target_seconds").style.opacity = full ? .35 : 1;
+  const n = (P.playlist || []).length, sec = (P.songs || []).filter(x => (P.playlist || []).includes(x.name)).reduce((a, x) => a + (x.duration || 0), 0);
+  $("o_target_seconds").textContent = full ? (n ? `${fmtDur(Math.max(0, sec - parseFloat($("music_start").value)))}${n > 1 ? ` · ${n} songs` : ""}` : "full song") : $("target_seconds").value + " s";
+}
 function montageSettings() {
   const m = {}; for (const k of Object.keys(MFIELDS)) m[k] = parseFloat($(k).value);
+  if ($("fullLen").checked) m.target_seconds = 0;
   m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.order = $("order").value; m.seed = P.montage?.seed ?? 7;
   return m;
 }
@@ -245,10 +253,13 @@ function render(full) {
       `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">≤ ${p.max_seconds}s</small></div>`).join("");
     $("notes").value = P.notes || "";
     const M = P.montage || { music_start: 0, target_seconds: 15, transition_every: 4, beats_per_cut: 1, grade: "cinematic", seed: 7 };
+    $("fullLen").checked = M.target_seconds === 0;
+    if (M.target_seconds === 0) M.target_seconds = 15;
     for (const [k, fmt] of Object.entries(MFIELDS)) {
       $(k).value = M[k]; $("o_" + k).textContent = fmt(M[k]);
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
     }
+    syncFull();
     $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random";
     setStyle(P.style || "talking");
     TITLES = (P.titles || []).map(t => ({ ...t })); renderTitles();
@@ -532,17 +543,19 @@ async function uploadSongs(files) {
 // Song rows: click a row to use it for the montage, ▶ to listen, × to remove.
 let songPlaying = null;
 function renderSongs() {
-  const lst = P.songs || [];
-  $("songs").innerHTML = lst.map((x, i) => `<div class="song ${P.music === x.name ? "on" : ""}" onclick="pickSong(${i})" title="Use this song for the montage">
+  const lst = P.songs || [], pl = P.playlist || [];
+  $("songs").innerHTML = lst.map((x, i) => { const k = pl.indexOf(x.name); return `<div class="song ${k >= 0 ? "on" : ""}" onclick="pickSong(${i})" title="${k >= 0 ? "In the montage. Click to leave it out" : "Click to add it to the montage"}">
       <button class="play" onclick="event.stopPropagation();playSong(${i})">${songPlaying === x.name ? "❚❚" : "▶"}</button>
       <span class="t">${esc(x.title || x.name)}</span><span class="d">${x.duration ? fmtDur(x.duration) : ""}</span>
-      <span class="use">${P.music === x.name ? "✓ Using" : "Use"}</span>
+      <span class="use">${k >= 0 ? (pl.length > 1 ? `✓ Song ${k + 1}` : "✓ Using") : "Use"}</span>
       <button class="mini x" title="Remove from project" onclick="event.stopPropagation();removeSong(${i})">×</button>
-    </div>`).join("");
+    </div>`; }).join("") + (pl.length > 1 ? `<div style="color:var(--muted);font-size:11px">Picked songs play back to back in the numbered order. Untick and re-tick a song to move it to the end.</div>` : "");
+  if (typeof syncFull === "function" && $("fullLen")) syncFull();
 }
 async function pickSong(i) {
-  const name = P.songs[i].name; if (P.music === name) return;
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, json("PUT", { name }))) }; } catch (e) { toast(e.message, "err"); }
+  const name = P.songs[i].name, pl = [...(P.playlist || [])];
+  const playlist = pl.includes(name) ? pl.filter(n => n !== name) : [...pl, name];
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, json("PUT", { playlist }))) }; } catch (e) { toast(e.message, "err"); }
   render(false);
 }
 function playSong(i) {
@@ -551,6 +564,9 @@ function playSong(i) {
   else { a.src = fileUrl("music", x.name); a.currentTime = 0; a.play().catch(() => {}); songPlaying = x.name; }
   renderSongs();
 }
+$("fullLen").onchange = syncFull;
+$("music_start").addEventListener("input", syncFull);
+$("target_seconds").addEventListener("input", syncFull);
 $("songPlayer").onended = () => { songPlaying = null; renderSongs(); };
 async function removeSong(i) {
   const x = P.songs[i];

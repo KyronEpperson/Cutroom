@@ -100,7 +100,7 @@ def create_project():
 def get_project(pid: str):
     d = proj_dir(pid)
     st = load(d)
-    if "songs" not in st or any("duration" not in x for x in st["songs"]):
+    if "songs" not in st or "playlist" not in st or any("duration" not in x for x in st["songs"]):
         songs(d, st)
         save(d, st)
     srt = d / "work" / "captions.srt"
@@ -144,6 +144,8 @@ def songs(d: Path, st: dict) -> list[dict]:
     lst = st.setdefault("songs", [])
     if st.get("music") and not any(x["name"] == st["music"] for x in lst) and (d / "music" / st["music"]).exists():
         lst.append({"name": st["music"], "title": st["music"]})
+    if "playlist" not in st:
+        st["playlist"] = [st["music"]] if st.get("music") else []
     for x in lst:
         if "duration" not in x:
             try:
@@ -185,21 +187,25 @@ async def upload_music(pid: str, file: UploadFile):
         dst.unlink(missing_ok=True)
         raise HTTPException(400, f"Couldn't read {title} as audio")
     lst.append({"name": dst.name, "title": Path(title).stem, "duration": dur})
-    st["music"] = dst.name
+    st["playlist"].append(dst.name)  # new songs join the montage, after the ones already picked
+    st["music"] = st["playlist"][0]
     save(d, st)
     return st
 
 
-class SongPick(BaseModel):
-    name: str
+class Playlist(BaseModel):
+    playlist: list[str]
 
 
 @app.put("/api/projects/{pid}/music")
-def pick_song(pid: str, body: SongPick):
+def set_playlist(pid: str, body: Playlist):
+    """The songs the montage plays, in order."""
     d = proj_dir(pid)
     st = load(d)
-    song_path(d, st, body.name)
-    st["music"] = body.name
+    for n in body.playlist:
+        song_path(d, st, n)
+    st["playlist"] = list(dict.fromkeys(body.playlist))
+    st["music"] = st["playlist"][0] if st["playlist"] else None
     save(d, st)
     return st
 
@@ -213,8 +219,8 @@ def remove_song(pid: str, name: str):
         raise HTTPException(409, "Wait for the current job to finish")
     f = song_path(d, st, name)
     st["songs"] = [x for x in st["songs"] if x["name"] != name]
-    if st.get("music") == name:
-        st["music"] = st["songs"][-1]["name"] if st["songs"] else None
+    st["playlist"] = [n for n in st.get("playlist", []) if n != name]
+    st["music"] = st["playlist"][0] if st["playlist"] else None
     save(d, st)
     f.unlink(missing_ok=True)
     return st
@@ -356,7 +362,9 @@ def _job(d: Path, body: RunBody) -> None:
         if body.style == "montage" and (body.stage == "full" or not master.exists()):
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
-            if not st.get("music"):
+            playlist = [n for n in (st.get("playlist") or ([st["music"]] if st.get("music") else []))
+                        if (d / "music" / n).exists()]
+            if not playlist:
                 raise RuntimeError("Add a song for the montage first")
             ms = montage.MontageSettings(**{**st.get("montage", {}), **body.montage})
             st["montage"] = asdict(ms)
@@ -366,13 +374,14 @@ def _job(d: Path, body: RunBody) -> None:
             if not use:
                 raise RuntimeError("Tick at least one clip or photo in the library")
             photos = {d / "uploads" / c for c in use if meta.get(c, {}).get("kind") == "photo"}
-            info = montage.make_montage([d / "uploads" / c for c in use], d / "music" / st["music"],
+            info = montage.make_montage([d / "uploads" / c for c in use], [d / "music" / n for n in playlist],
                                         master, work, ms, photos=photos)
             st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
                               "cuts": info["shots"], "bpm": info["bpm"]}]
             srt.write_text("")
             st["transcript"] = ""
-            _log(d, st, f"Montage: {info['shots']} shots at {info['bpm']} BPM, {info['seconds']}s")
+            _log(d, st, f"Montage: {info['shots']} shots at {info['bpm']} BPM, {info['seconds']}s"
+                        + (f", {info['songs']} songs" if info["songs"] > 1 else ""))
             _log(d, st, "Writing platform captions")
             st["captions"] = write_captions("", body.notes)
         elif body.style != "montage" and (body.stage == "full" or not master.exists()):

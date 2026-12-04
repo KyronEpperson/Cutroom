@@ -14,6 +14,7 @@ PLATFORMS = {
     "tiktok": {"label": "TikTok", "max_seconds": 600, "video_bitrate": "8M"},
     "instagram": {"label": "Instagram Reels", "max_seconds": 180, "video_bitrate": "6M"},
     "x": {"label": "X", "max_seconds": 140, "video_bitrate": "5M"},
+    "youtube": {"label": "YouTube Shorts", "max_seconds": 180, "video_bitrate": "10M"},
 }
 
 
