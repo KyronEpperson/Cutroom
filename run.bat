@@ -29,4 +29,7 @@ python -m pip install -q -r requirements.txt
 echo.
 echo Cutroom running at http://localhost:%PORT%  (close this window to stop)
 start "" /b cmd /c "timeout /t 5 >nul & start http://localhost:%PORT%"
-python -m uvicorn app.server:app --host 127.0.0.1 --port %PORT%
+REM Console output also goes to media\cutroom.log, so a crash leaves a trace.
+if not exist media mkdir media
+echo ==== Cutroom start %DATE% %TIME% ====>>media\cutroom.log
+python -u -m uvicorn app.server:app --host 127.0.0.1 --port %PORT% 2>&1 | python -u -c "import sys;f=open(r'media\cutroom.log','a',buffering=1,encoding='utf-8',errors='replace');[(sys.stdout.write(l),sys.stdout.flush(),f.write(l)) for l in sys.stdin]"
