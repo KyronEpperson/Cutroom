@@ -291,10 +291,16 @@ async function gRefresh() {
   GSTAT = await api("/api/google/status");
   $("gphotos").textContent = GSTAT.connected ? "Add from Google Photos" : "Connect Google Photos";
   $("gdisc").style.display = GSTAT.connected ? "" : "none";
-  $("gmsg").textContent = GSTAT.configured ? "" : "Google Photos needs a one-time setup (see README).";
+  $("gmsg").textContent = GSTAT.configured ? "" : "Needs a one-time Google setup. Click the button for steps.";
 }
 $("gphotos").onclick = async () => {
-  if (!GSTAT.configured) { $("gmsg").textContent = "Save google_client.json in the Cutroom folder first (README, Google Photos)."; return; }
+  if (!GSTAT.configured) {
+    $("gmsg").style.color = "var(--accent)";
+    $("gmsg").innerHTML = `<b>One-time Google setup needed.</b><br>1. console.cloud.google.com → new project → enable <b>Google Photos Picker API</b><br>
+      2. OAuth consent screen → External → add your Gmail as a test user<br>3. Credentials → OAuth client ID → <b>Desktop app</b> → Download JSON<br>
+      4. Rename it <b>google_client.json</b>, put it in the Cutroom folder, restart Cutroom.`;
+    return;
+  }
   if (!GSTAT.connected) { location.href = "/api/google/connect"; return; }
   let s;
   try { s = await api(`/api/projects/${P.id}/google/session`, { method: "POST" }); }
