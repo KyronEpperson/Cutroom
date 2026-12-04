@@ -100,6 +100,9 @@ def create_project():
 def get_project(pid: str):
     d = proj_dir(pid)
     st = load(d)
+    if "songs" not in st or any("duration" not in x for x in st["songs"]):
+        songs(d, st)
+        save(d, st)
     srt = d / "work" / "captions.srt"
     st["srt"] = srt.read_text() if srt.exists() else ""
     return st
@@ -136,22 +139,84 @@ async def upload(pid: str, files: list[UploadFile]):
     return st
 
 
+def songs(d: Path, st: dict) -> list[dict]:
+    """The project's song list. Older projects kept one song in st["music"]; fold it in."""
+    lst = st.setdefault("songs", [])
+    if st.get("music") and not any(x["name"] == st["music"] for x in lst) and (d / "music" / st["music"]).exists():
+        lst.append({"name": st["music"], "title": st["music"]})
+    for x in lst:
+        if "duration" not in x:
+            try:
+                x["duration"] = round(pipeline.probe(d / "music" / x["name"])["duration"], 1)
+            except Exception:
+                x["duration"] = 0
+    return lst
+
+
+def song_path(d: Path, st: dict, name: str) -> Path:
+    if not any(x["name"] == name for x in songs(d, st)):
+        raise HTTPException(404, "No such song")
+    f = (d / "music" / name).resolve()
+    if f.parent != (d / "music").resolve():
+        raise HTTPException(404, "No such song")
+    return f
+
+
 @app.post("/api/projects/{pid}/music")
 async def upload_music(pid: str, file: UploadFile):
+    """Adds a song to the project's music list and makes it the one the montage uses."""
     d = proj_dir(pid)
     st = load(d)
-    ext = Path(file.filename or "song.mp3").suffix.lower()
+    lst = songs(d, st)
+    title = Path(file.filename or "song.mp3").name
+    ext = Path(title).suffix.lower()
     if ext not in AUDIO:
         raise HTTPException(400, f"Unsupported audio type: {ext}")
     (d / "music").mkdir(exist_ok=True)
-    for old in (d / "music").iterdir():
-        old.unlink()
-    dst = d / "music" / f"song{ext}"
+    nums = [int(m.group(1)) for f in (d / "music").iterdir() if (m := re.match(r"(\d+)_", f.name))]
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(title).stem)[:60]
+    dst = d / "music" / f"{max(nums, default=-1) + 1:02d}_{safe}{ext}"
     with dst.open("wb") as out:
         while chunk := await file.read(1 << 20):
             out.write(chunk)
+    try:
+        dur = round(pipeline.probe(dst)["duration"], 1)
+    except Exception:
+        dst.unlink(missing_ok=True)
+        raise HTTPException(400, f"Couldn't read {title} as audio")
+    lst.append({"name": dst.name, "title": Path(title).stem, "duration": dur})
     st["music"] = dst.name
     save(d, st)
+    return st
+
+
+class SongPick(BaseModel):
+    name: str
+
+
+@app.put("/api/projects/{pid}/music")
+def pick_song(pid: str, body: SongPick):
+    d = proj_dir(pid)
+    st = load(d)
+    song_path(d, st, body.name)
+    st["music"] = body.name
+    save(d, st)
+    return st
+
+
+@app.delete("/api/projects/{pid}/music/{name}")
+def remove_song(pid: str, name: str):
+    """Removes a song from this project and deletes Cutroom's copy."""
+    d = proj_dir(pid)
+    st = load(d)
+    if st["status"] == "running":
+        raise HTTPException(409, "Wait for the current job to finish")
+    f = song_path(d, st, name)
+    st["songs"] = [x for x in st["songs"] if x["name"] != name]
+    if st.get("music") == name:
+        st["music"] = st["songs"][-1]["name"] if st["songs"] else None
+    save(d, st)
+    f.unlink(missing_ok=True)
     return st
 
 
@@ -406,7 +471,7 @@ def titles_suggest(pid: str):
 @app.get("/api/projects/{pid}/file/{kind}/{name}")
 def get_file(pid: str, kind: str, name: str):
     d = proj_dir(pid)
-    if kind not in ("uploads", "exports", "work"):
+    if kind not in ("uploads", "exports", "work", "music"):
         raise HTTPException(404)
     f = (d / kind / name).resolve()
     if f.parent != (d / kind).resolve() or not f.is_file():

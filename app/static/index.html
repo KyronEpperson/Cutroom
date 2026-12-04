@@ -51,6 +51,15 @@
   .toast.ok { border-left-color:#3ecf8e; }
   .toast.err { border-left-color:#ff6b6b; }
   @keyframes tin { from { transform:translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
+  .songs { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
+  .song { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1.5px solid var(--line); border-radius:8px; font-size:13px; cursor:pointer; }
+  .song.on { border-color:var(--accent); background:rgba(255,90,54,.07); }
+  .song .play { width:28px; height:28px; border-radius:50%; padding:0; flex:none; }
+  .song .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .song .d { color:var(--muted); font-size:11px; flex:none; }
+  .song .use { font-size:11px; color:var(--muted); flex:none; }
+  .song.on .use { color:var(--accent); font-weight:600; }
+  .song .x { padding:0 7px; flex:none; }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -95,8 +104,10 @@
     <div class="libhint" id="libHint">Drop photos and videos onto the library or the preview to add them.</div>
 
     <h2 style="margin-top:16px">Music</h2>
-    <div class="drop" id="songDrop">Drop a song here or click to pick<br><small id="songName">none yet · mp3 · wav · m4a</small></div>
-    <input type="file" id="songFile" accept="audio/*,video/*" hidden>
+    <div class="drop" id="songDrop">Drop a song here or click to pick<br><small id="songName">mp3 · wav · m4a · or a video's sound</small></div>
+    <input type="file" id="songFile" multiple accept="audio/*,video/*" hidden>
+    <div class="songs" id="songs"></div>
+    <audio id="songPlayer" hidden></audio>
 
     <h2 style="margin-top:18px">2 · Auto-edit</h2>
     <div class="tabs" id="styleTabs" style="margin-bottom:6px">
@@ -243,7 +254,7 @@ function render(full) {
     TITLES = (P.titles || []).map(t => ({ ...t })); renderTitles();
     $("srt").value = P.srt || "";
   }
-  if (!/uploading|failed/.test($("songName").textContent) && !$("songName").dataset.named) $("songName").textContent = P.music ? "song added · drop another to replace" : "none yet · mp3 · wav · m4a";
+  renderSongs();
   renderLibrary();
   const running = P.status === "running";
   $("go").disabled = running; $("rerender").disabled = running;
@@ -505,13 +516,49 @@ const sd = $("songDrop");
 sd.onclick = () => $("songFile").click();
 sd.ondragover = e => { e.preventDefault(); sd.classList.add("over"); };
 sd.ondragleave = () => sd.classList.remove("over");
-sd.ondrop = e => { e.preventDefault(); sd.classList.remove("over"); uploadSong(e.dataTransfer.files[0]); };
-$("songFile").onchange = e => { uploadSong(e.target.files[0]); e.target.value = ""; };
-async function uploadSong(f) {
-  if (!f) return;
-  const fd = new FormData(); fd.append("file", f); $("songName").textContent = "uploading…";
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, { method: "POST", body: fd })) }; $("songName").textContent = f.name + " · drop another to replace"; $("songName").dataset.named = "1"; }
-  catch (err) { $("songName").textContent = "upload failed: " + err.message; }
+sd.ondrop = e => { e.preventDefault(); sd.classList.remove("over"); uploadSongs(e.dataTransfer.files); };
+$("songFile").onchange = e => { uploadSongs(e.target.files); e.target.value = ""; };
+async function uploadSongs(files) {
+  files = [...files]; if (!files.length) return;
+  for (const [i, f] of files.entries()) {
+    $("songName").textContent = `Adding ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}…`;
+    const fd = new FormData(); fd.append("file", f);
+    try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, { method: "POST", body: fd })) }; }
+    catch (err) { toast(`Couldn't add ${f.name}: ${err.message}`, "err", 8000); }
+  }
+  $("songName").textContent = "mp3 · wav · m4a · or a video's sound";
+  render(false);
+}
+// Song rows: click a row to use it for the montage, ▶ to listen, × to remove.
+let songPlaying = null;
+function renderSongs() {
+  const lst = P.songs || [];
+  $("songs").innerHTML = lst.map((x, i) => `<div class="song ${P.music === x.name ? "on" : ""}" onclick="pickSong(${i})" title="Use this song for the montage">
+      <button class="play" onclick="event.stopPropagation();playSong(${i})">${songPlaying === x.name ? "❚❚" : "▶"}</button>
+      <span class="t">${esc(x.title || x.name)}</span><span class="d">${x.duration ? fmtDur(x.duration) : ""}</span>
+      <span class="use">${P.music === x.name ? "✓ Using" : "Use"}</span>
+      <button class="mini x" title="Remove from project" onclick="event.stopPropagation();removeSong(${i})">×</button>
+    </div>`).join("");
+}
+async function pickSong(i) {
+  const name = P.songs[i].name; if (P.music === name) return;
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music`, json("PUT", { name }))) }; } catch (e) { toast(e.message, "err"); }
+  render(false);
+}
+function playSong(i) {
+  const x = P.songs[i], a = $("songPlayer");
+  if (songPlaying === x.name) { a.pause(); songPlaying = null; }
+  else { a.src = fileUrl("music", x.name); a.currentTime = 0; a.play().catch(() => {}); songPlaying = x.name; }
+  renderSongs();
+}
+$("songPlayer").onended = () => { songPlaying = null; renderSongs(); };
+async function removeSong(i) {
+  const x = P.songs[i];
+  if (!confirm(`Remove "${x.title || x.name}" from this project?\n\nIt's deleted from Cutroom on this PC only.`)) return;
+  if (songPlaying === x.name) { $("songPlayer").pause(); songPlaying = null; }
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/music/${encodeURIComponent(x.name)}`, { method: "DELETE" })) }; }
+  catch (e) { toast("Couldn't remove: " + e.message, "err"); }
+  render(false);
 }
 $("shuffle").onclick = () => { P.montage = { ...(P.montage || {}), seed: Math.floor(Math.random() * 1e6) }; STYLE = "montage"; run("full"); };
 $("rerender").onclick = () => run("export");
