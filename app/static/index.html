@@ -39,6 +39,13 @@
   .liberr { color:#ff6b6b; font-size:12px; margin-top:4px; }
   section.over, .lib.over { outline:2px dashed var(--accent); outline-offset:3px; }
   .libhint { color:var(--muted); font-size:11px; margin-top:6px; }
+  .prog { margin:2px 0 8px; }
+  .prog .ptext { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-bottom:4px; }
+  .prog .pbar { height:6px; background:#0f1115; border-radius:3px; overflow:hidden; }
+  .prog .pfill { height:100%; width:0; background:var(--accent); border-radius:3px; transition:width .25s ease-out; }
+  .prog.done .pfill { background:var(--ok); }
+  .prog.indet .pfill { width:35% !important; animation:pslide 1.1s ease-in-out infinite; }
+  @keyframes pslide { 0% { transform:translateX(-100%); } 100% { transform:translateX(290%); } }
   #toasts { position:fixed; right:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:50; max-width:min(360px, calc(100vw - 32px)); }
   .toast { background:#1c1f26; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:10px 14px; font-size:13px; box-shadow:0 6px 24px rgba(0,0,0,.4); animation:tin .2s ease-out; }
   .toast.ok { border-left-color:#3ecf8e; }
@@ -82,6 +89,7 @@
     <div class="row"><button id="addFiles">Add files</button><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
     <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
     <div class="libhead"><span id="libCount">Library</span><span><button class="mini" id="pickAll">Select all</button> <button class="mini" id="pickNone">Select none</button> <button class="mini" id="rmPhotos" style="display:none">Remove all photos</button> <button class="mini" id="libSize">Expand</button></span></div>
+    <div class="prog" id="prog" hidden><div class="ptext"><span id="progLabel"></span><span id="progPct"></span></div><div class="pbar"><div class="pfill" id="progFill"></div></div></div>
     <div class="liberr" id="libErr"></div>
     <div class="lib" id="clips"></div>
     <div class="libhint" id="libHint">Drop photos and videos onto the library or the preview to add them.</div>
@@ -359,14 +367,54 @@ $("rmPhotos").onclick = async () => {
 };
 $("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $("libSize").textContent = big ? "Collapse" : "Expand"; };
 
+// Load bar above the library: frac 0..1, or null for "working, can't measure".
+let progTimer = null;
+function progress(label, frac) {
+  clearTimeout(progTimer);
+  const p = $("prog"); p.hidden = false; p.classList.remove("done");
+  p.classList.toggle("indet", frac == null);
+  $("progLabel").textContent = label;
+  $("progPct").textContent = frac == null ? "" : Math.round(frac * 100) + "%";
+  if (frac != null) $("progFill").style.width = (frac * 100).toFixed(1) + "%";
+}
+function progressDone(label, ok = true) {
+  const p = $("prog"); p.hidden = false; p.classList.remove("indet"); p.classList.toggle("done", ok);
+  $("progFill").style.width = "100%"; $("progLabel").textContent = label; $("progPct").textContent = ok ? "100%" : "";
+  clearTimeout(progTimer); progTimer = setTimeout(() => { p.hidden = true; $("progFill").style.width = "0"; }, ok ? 2500 : 6000);
+}
+// fetch can't report upload progress; XHR can.
+function postWithProgress(url, body, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", url);
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.upload.onload = () => onProgress(1);
+    x.onload = () => { let b = {}; try { b = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(b) : reject(new Error(b.detail || x.statusText)); };
+    x.onerror = () => reject(new Error("connection lost (is Cutroom still running?)"));
+    x.send(body);
+  });
+}
 async function upload(files) {
   files = [...files]; if (!files.length) return;
-  const what = countOf(files), note = toast(`Uploading ${what}… I'll let you know when it's finished.`, "", 0);
+  const what = countOf(files);
   const fd = new FormData(); for (const f of files) fd.append("files", f);
-  $("libHint").textContent = `Adding ${files.length} file(s)… photos take a second each.`;
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("libHint").textContent = `Added ${files.length} file(s). Drop more onto the library any time.`; note.done(`Finished: ${what} added to your library.`); }
-  catch (e) { $("libHint").textContent = ""; libError("Upload failed: " + e.message); note.done("Upload failed: " + e.message, "err"); }
+  const hasPhotos = files.some(f => f.type.startsWith("image/"));
+  progress(`Uploading ${what}`, 0);
+  try {
+    P = { ...P, ...(await postWithProgress(`/api/projects/${P.id}/clips`, fd, f =>
+      f < 1 ? progress(`Uploading ${what}`, f) : progress(hasPhotos ? "Processing photos…" : "Saving…", null))) };
+    progressDone(`Finished: ${what} added`);
+  } catch (e) {
+    libError("Upload failed: " + e.message);
+    progressDone("Upload failed", false); toast("Upload failed: " + e.message, "err", 8000);
+  }
   render(false);
+}
+function importProgress() {
+  const log = P.log || [], m = log.map(l => /Importing (\d+) item/.exec(l)).find(Boolean);
+  if (!m) return progress("Getting your picks from Google Photos…", null);
+  const total = +m[1], done = log.filter(l => /^(Added |Skipped )/.test(l)).length;
+  progress(`Importing from Google Photos · ${Math.min(done, total)} of ${total}`, total ? Math.min(done, total) / total : null);
 }
 
 async function run(stage) {
@@ -385,11 +433,12 @@ function startPoll() {
       clearInterval(poll); render(true);
       if (gImport) {
         const n = P.clips.length - gImport.before;
-        gImport.note.done(n > 0 ? `Finished: ${n} item${n === 1 ? "" : "s"} from Google Photos added to your library.` : "Google Photos import finished, but nothing new was added.", n > 0 ? "ok" : "err");
+        if (n > 0) progressDone(`Finished: ${n} item${n === 1 ? "" : "s"} added from Google Photos`);
+        else { progressDone("Nothing new was added", false); toast(/failed/i.test(P.log.slice(-1)[0] || "") ? P.log.slice(-1)[0] : "Google Photos import finished, but nothing new was added.", "err", 8000); }
         gImport = null; $("gmsg").textContent = "";
       }
       const first = Object.keys(P.exports)[0]; if (first) preview("exports", P.exports[first], first);
-    } else render(false);
+    } else { if (gImport) importProgress(); render(false); }
   }, 1500);
 }
 
@@ -442,7 +491,8 @@ $("gphotos").onclick = async () => {
       const r = await api(`/api/projects/${P.id}/google/session/${s.id}`);
       if (r.ready) {
         clearInterval(iv); $("gmsg").textContent = "Downloading your picks…";
-        gImport = { before: P.clips.length, note: toast("Uploading your Google Photos picks… I'll let you know when it's finished.", "", 0) };
+        gImport = { before: P.clips.length };
+        progress("Getting your picks from Google Photos…", null);
         startPoll();
       }
     } catch (e) { clearInterval(iv); $("gmsg").textContent = e.message; }
