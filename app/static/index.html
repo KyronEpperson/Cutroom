@@ -39,6 +39,11 @@
   .liberr { color:#ff6b6b; font-size:12px; margin-top:4px; }
   section.over, .lib.over { outline:2px dashed var(--accent); outline-offset:3px; }
   .libhint { color:var(--muted); font-size:11px; margin-top:6px; }
+  #toasts { position:fixed; right:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:50; max-width:min(360px, calc(100vw - 32px)); }
+  .toast { background:#1c1f26; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:10px 14px; font-size:13px; box-shadow:0 6px 24px rgba(0,0,0,.4); animation:tin .2s ease-out; }
+  .toast.ok { border-left-color:#3ecf8e; }
+  .toast.err { border-left-color:#ff6b6b; }
+  @keyframes tin { from { transform:translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -306,6 +311,18 @@ async function removeClip(i) {
   } catch (e) { libError("Couldn't remove: " + e.message); }
   render(false);
 }
+// Small pop-up notes in the corner. Sticky ones stay until replaced (returned handle .done()).
+function toast(msg, kind = "", ms = 4000) {
+  const el = document.createElement("div"); el.className = "toast " + kind; el.textContent = msg;
+  $("toasts").appendChild(el);
+  const close = () => el.remove();
+  if (ms) setTimeout(close, ms);
+  return { done: (m, k = "ok") => { close(); toast(m, k); } };
+}
+const countOf = files => {
+  const ph = files.filter(f => f.type.startsWith("image/")).length, v = files.length - ph;
+  return [ph && `${ph} photo${ph === 1 ? "" : "s"}`, v && `${v} video${v === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
+};
 function libError(msg) { $("libErr").textContent = msg; setTimeout(() => { if ($("libErr").textContent === msg) $("libErr").textContent = ""; }, 8000); }
 async function setSkip(skip) {
   try { P = { ...P, ...(await api(`/api/projects/${P.id}/skip`, json("PUT", { skip }))) }; }
@@ -343,11 +360,12 @@ $("rmPhotos").onclick = async () => {
 $("libSize").onclick = () => { const big = $("clips").classList.toggle("big"); $("libSize").textContent = big ? "Collapse" : "Expand"; };
 
 async function upload(files) {
-  if (!files.length) return;
+  files = [...files]; if (!files.length) return;
+  const what = countOf(files), note = toast(`Uploading ${what}… I'll let you know when it's finished.`, "", 0);
   const fd = new FormData(); for (const f of files) fd.append("files", f);
   $("libHint").textContent = `Adding ${files.length} file(s)… photos take a second each.`;
-  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("libHint").textContent = `Added ${files.length} file(s). Drop more onto the library any time.`; }
-  catch (e) { $("libHint").textContent = ""; libError("Upload failed: " + e.message); }
+  try { P = { ...P, ...(await api(`/api/projects/${P.id}/clips`, { method: "POST", body: fd })) }; $("libHint").textContent = `Added ${files.length} file(s). Drop more onto the library any time.`; note.done(`Finished: ${what} added to your library.`); }
+  catch (e) { $("libHint").textContent = ""; libError("Upload failed: " + e.message); note.done("Upload failed: " + e.message, "err"); }
   render(false);
 }
 
@@ -358,12 +376,18 @@ async function run(stage) {
   } catch (e) { $("status").textContent = e.message; }
 }
 
+let gImport = null;
 function startPoll() {
   clearInterval(poll);
   poll = setInterval(async () => {
     P = await api(`/api/projects/${P.id}`);
     if (P.status !== "running") {
       clearInterval(poll); render(true);
+      if (gImport) {
+        const n = P.clips.length - gImport.before;
+        gImport.note.done(n > 0 ? `Finished: ${n} item${n === 1 ? "" : "s"} from Google Photos added to your library.` : "Google Photos import finished, but nothing new was added.", n > 0 ? "ok" : "err");
+        gImport = null; $("gmsg").textContent = "";
+      }
       const first = Object.keys(P.exports)[0]; if (first) preview("exports", P.exports[first], first);
     } else render(false);
   }, 1500);
@@ -416,7 +440,11 @@ $("gphotos").onclick = async () => {
     if (Date.now() - t0 > 15 * 60e3) { clearInterval(iv); $("gmsg").textContent = "Timed out. Try again."; return; }
     try {
       const r = await api(`/api/projects/${P.id}/google/session/${s.id}`);
-      if (r.ready) { clearInterval(iv); $("gmsg").textContent = "Downloading your picks…"; startPoll(); }
+      if (r.ready) {
+        clearInterval(iv); $("gmsg").textContent = "Downloading your picks…";
+        gImport = { before: P.clips.length, note: toast("Uploading your Google Photos picks… I'll let you know when it's finished.", "", 0) };
+        startPoll();
+      }
     } catch (e) { clearInterval(iv); $("gmsg").textContent = e.message; }
   }, 4000);
 };
@@ -445,5 +473,6 @@ $("regen").onclick = async () => { $("capErr").textContent = "Writing…"; P = {
 $("newProj").onclick = async () => { localStorage.removeItem("cutroom_pid"); location.reload(); };
 init();
 </script>
+<div id="toasts"></div>
 </body>
 </html>
