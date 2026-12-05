@@ -637,8 +637,14 @@ $("tlScroll").addEventListener("wheel", e => {
 }, { passive: false });
 $("tlInner").addEventListener("click", e => {
   const r = $("tlInner").getBoundingClientRect(), t = (e.clientX - r.left - 52) / +$("tlZoom").value;
-  if (t < 0 || !$("player").src) return;
-  $("player").currentTime = Math.min(t, (P.timeline?.duration || t) - 0.05); movePlayhead();
+  if (t < 0) return;
+  const v = $("player"), seek = () => { v.currentTime = Math.min(t, (P.timeline?.duration || t) - 0.05); movePlayhead(); };
+  if (!current || playing) {  // nothing (or a library clip) is loaded: load the finished video first
+    const ex = Object.keys(P.exports || {}), k = ex.includes("full") ? "full" : ex[0];
+    if (!k) return;
+    preview("exports", P.exports[k], k);
+    v.addEventListener("loadedmetadata", seek, { once: true });
+  } else seek();
 });
 function libError(msg) { $("libErr").textContent = msg; setTimeout(() => { if ($("libErr").textContent === msg) $("libErr").textContent = ""; }, 8000); }
 async function setSkip(skip) {
@@ -746,7 +752,7 @@ function startPoll() {
         else { progressDone("Nothing new was added", false); toast(/failed/i.test(P.log.slice(-1)[0] || "") ? P.log.slice(-1)[0] : "Google Photos import finished, but nothing new was added.", "err", 8000); }
         gImport = null; $("gmsg").textContent = "";
       }
-      const first = Object.keys(P.exports)[0]; if (first) preview("exports", P.exports[first], first);
+      const ex = Object.keys(P.exports), first = ex.includes("full") ? "full" : ex[0]; if (first) preview("exports", P.exports[first], first);
     } else { if (gImport) importProgress(); render(false); }
   }, 1500);
 }
