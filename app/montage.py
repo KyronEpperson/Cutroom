@@ -149,7 +149,7 @@ def plan(clips: list[Path], beats: list[float], s: MontageSettings, photos: set[
     return shots
 
 
-def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSettings) -> dict:
+def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSettings, log=None) -> dict:
     grade = GRADES.get(s.grade, "null")
     rng = random.Random(s.seed)
     td = s.transition_seconds
@@ -163,6 +163,8 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
              "-vf", f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},{grade},tpad=stop_mode=clone:stop=-1",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(p)])
         parts.append((p, sh["length"], extra))
+        if log and len(shots) > 60 and (i + 1) % 50 == 0:
+            log(f"Cutting shots: {i + 1} of {len(shots)}")
 
     # Chain shots in groups (a full song can mean hundreds of cuts, too many for one ffmpeg command):
     # inside a group, hard cuts by concat and transitions by xfade; groups are then joined end to end.
@@ -209,7 +211,7 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
 
 
 def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: Path, s: MontageSettings,
-                 photos: set[Path] = frozenset()) -> dict:
+                 photos: set[Path] = frozenset(), log=None) -> dict:
     """Songs play back to back (the start offset applies to the first one). Each song gets its own beat
     grid, so cuts stay on the beat when the tempo changes between songs."""
     songs = [songs] if isinstance(songs, Path) else list(songs)
@@ -245,6 +247,8 @@ def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: P
     run(["ffmpeg", "-y", "-hide_banner", *ins, "-filter_complex", ";".join(fl), "-map", "[out]", str(mix)])
     s0 = replace(s, music_start=0.0)
     shots = plan(clips, beats, s0, photos, mix)
-    info = render(shots, mix, dst, work, s0)
+    if log:
+        log(f"Planned {len(shots)} shots over {offset:.0f}s")
+    info = render(shots, mix, dst, work, s0, log)
     mix.unlink(missing_ok=True)
     return {**info, "bpm": round(float(np.median(bpms))) if bpms else 0, "songs": len(parts)}

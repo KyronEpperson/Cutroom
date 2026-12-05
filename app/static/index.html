@@ -60,6 +60,7 @@
   .song .use { font-size:11px; color:var(--muted); flex:none; }
   .song.on .use { color:var(--accent); font-weight:600; }
   .song .x { padding:0 7px; flex:none; }
+  .saves { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; width:100%; justify-content:center; }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -250,7 +251,7 @@ function render(full) {
     }
     $("captions").checked = P.settings.captions; $("whisper_model").value = P.settings.whisper_model;
     $("plats").innerHTML = Object.entries(PLATS).map(([k, p]) =>
-      `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">≤ ${p.max_seconds}s</small></div>`).join("");
+      `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">${p.max_seconds ? (p.max_seconds >= 60 ? `≤ ${p.max_seconds / 60 % 1 ? (p.max_seconds / 60).toFixed(1) : p.max_seconds / 60} min` : `≤ ${p.max_seconds}s`) : "no time limit"}</small></div>`).join("");
     $("notes").value = P.notes || "";
     const M = P.montage || { music_start: 0, target_seconds: 15, transition_every: 4, beats_per_cut: 1, grade: "cinematic", seed: 7 };
     $("fullLen").checked = M.target_seconds === 0;
@@ -274,7 +275,8 @@ function render(full) {
   $("status").scrollTop = 1e9;
   $("tabs").innerHTML = Object.keys(P.exports).map(k =>
     `<button class="${current === k ? "on" : ""}" onclick="preview('exports','${P.exports[k]}','${k}')">${PLATS[k].label}</button>`).join("") +
-    Object.keys(P.exports).map(k => ` <a class="dl" href="${fileUrl("exports", P.exports[k])}" download="${P.id}_${k}.mp4">⬇ ${PLATS[k].label}</a>`).join("");
+    (Object.keys(P.exports).length ? `<div class="saves">` + Object.keys(P.exports).map(k =>
+      `<button class="mini" onclick="saveDesktop('${k}', this)">💾 Save ${PLATS[k].label} to Desktop</button>`).join(" ") + `</div>` : "");
   $("summary").innerHTML = (P.summary || []).map(s =>
     s.bpm ? `Montage: ${s.cuts} shots at ${s.bpm} BPM, ${s.kept}s` : `${s.source.slice(3)}: ${s.original}s → ${s.kept}s (${s.cuts} cuts)`).join("<br>");
   renderCaps();
@@ -283,9 +285,9 @@ function render(full) {
 function renderCaps() {
   const caps = P.captions || {};
   $("capErr").textContent = caps.error || "";
-  $("postcaps").innerHTML = Object.entries(PLATS).map(([k, p]) => `<h3>${p.label} post <small id="n_${k}"></small></h3>
+  $("postcaps").innerHTML = Object.entries(PLATS).filter(([k]) => k in LIMITS).map(([k, p]) => `<h3>${p.label} post <small id="n_${k}"></small></h3>
     <textarea id="cap_${k}" rows="${k === "instagram" ? 5 : 3}">${(caps[k] || "").replace(/</g, "&lt;")}</textarea>`).join("");
-  for (const k of Object.keys(PLATS)) {
+  for (const k of Object.keys(PLATS).filter(k => k in LIMITS)) {
     const t = $("cap_" + k), n = $("n_" + k);
     const upd = () => { n.textContent = `${t.value.length}/${LIMITS[k]}`; n.className = t.value.length > LIMITS[k] ? "over" : ""; };
     t.oninput = upd; upd();
@@ -353,6 +355,14 @@ const countOf = files => {
   const ph = files.filter(f => f.type.startsWith("image/")).length, v = files.length - ph;
   return [ph && `${ph} photo${ph === 1 ? "" : "s"}`, v && `${v} video${v === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
 };
+async function saveDesktop(k, btn) {
+  const was = btn.textContent; btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const r = await api(`/api/projects/${P.id}/save/${k}`, { method: "POST" });
+    toast(`Saved to your Desktop: ${r.path.split(/[\\/]/).pop()}`, "ok", 6000);
+  } catch (e) { toast("Couldn't save: " + e.message, "err", 8000); }
+  btn.disabled = false; btn.textContent = was;
+}
 function libError(msg) { $("libErr").textContent = msg; setTimeout(() => { if ($("libErr").textContent === msg) $("libErr").textContent = ""; }, 8000); }
 async function setSkip(skip) {
   try { P = { ...P, ...(await api(`/api/projects/${P.id}/skip`, json("PUT", { skip }))) }; }
@@ -579,7 +589,7 @@ async function removeSong(i) {
 $("shuffle").onclick = () => { P.montage = { ...(P.montage || {}), seed: Math.floor(Math.random() * 1e6) }; STYLE = "montage"; run("full"); };
 $("rerender").onclick = () => run("export");
 $("saveCaps").onclick = async () => {
-  const c = {}; for (const k of Object.keys(PLATS)) c[k] = $("cap_" + k).value;
+  const c = {}; for (const k of Object.keys(PLATS).filter(k => k in LIMITS)) c[k] = $("cap_" + k).value;
   P = { ...P, ...(await api(`/api/projects/${P.id}/captions`, json("PUT", { captions: c }))) }; $("capErr").textContent = "Saved.";
 };
 $("regen").onclick = async () => { $("capErr").textContent = "Writing…"; P = { ...P, ...(await api(`/api/projects/${P.id}/captions/regenerate`, { method: "POST" })) }; renderCaps(); };

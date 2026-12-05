@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import time
 import os
 import re
 import subprocess
@@ -375,7 +377,7 @@ def _job(d: Path, body: RunBody) -> None:
                 raise RuntimeError("Tick at least one clip or photo in the library")
             photos = {d / "uploads" / c for c in use if meta.get(c, {}).get("kind") == "photo"}
             info = montage.make_montage([d / "uploads" / c for c in use], [d / "music" / n for n in playlist],
-                                        master, work, ms, photos=photos)
+                                        master, work, ms, photos=photos, log=lambda m: _log(d, st, m))
             st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
                               "cuts": info["shots"], "bpm": info["bpm"]}]
             srt.write_text("")
@@ -567,6 +569,33 @@ def google_poll(pid: str, sid: str):
     save(d, st)
     threading.Thread(target=_gp_import, args=(d, sid), daemon=True).start()
     return {"ready": True}
+
+
+def desktop() -> Path:
+    """The user's Desktop (Windows often moves it into OneDrive)."""
+    home = Path.home()
+    for c in (Path(os.environ.get("OneDrive", home / "OneDrive")) / "Desktop", home / "Desktop"):
+        if c.is_dir():
+            return c
+    (home / "Desktop").mkdir(exist_ok=True)
+    return home / "Desktop"
+
+
+@app.post("/api/projects/{pid}/save/{plat}")
+def save_to_desktop(pid: str, plat: str):
+    """Copies a finished export to the Desktop, never overwriting an earlier save."""
+    d = proj_dir(pid)
+    st = load(d)
+    name = st.get("exports", {}).get(plat)
+    if plat not in pipeline.PLATFORMS or not name or not (d / "exports" / name).is_file():
+        raise HTTPException(404, "Export not found; run Auto-edit first")
+    label = pipeline.PLATFORMS[plat]["label"]
+    base = desktop() / f"Cutroom {label} {time.strftime('%Y-%m-%d %H%M')}"
+    dst, n = base.with_suffix(".mp4"), 2
+    while dst.exists():
+        dst, n = base.parent / f"{base.name} ({n}).mp4", n + 1
+    shutil.copy2(d / "exports" / name, dst)
+    return {"path": str(dst)}
 
 
 @app.get("/api/platforms")

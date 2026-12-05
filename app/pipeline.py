@@ -15,6 +15,7 @@ PLATFORMS = {
     "instagram": {"label": "Instagram Reels", "max_seconds": 180, "video_bitrate": "6M"},
     "x": {"label": "X", "max_seconds": 140, "video_bitrate": "5M"},
     "youtube": {"label": "YouTube Shorts", "max_seconds": 180, "video_bitrate": "10M"},
+    "full": {"label": "Full video", "max_seconds": 0, "video_bitrate": "10M"},  # 0 = no time limit
 }
 
 
@@ -148,7 +149,8 @@ def export(master: Path, srt: Path | None, dst: Path, platform: str, s: EditSett
     if srt and srt.exists() and srt.read_text().strip():
         esc = str(srt.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
         vf = f"subtitles='{esc}':force_style='{CAPTION_STYLE}'"
-    run(["ffmpeg", "-y", "-hide_banner", "-i", str(master), "-t", str(p["max_seconds"]),
+    cap = ["-t", str(p["max_seconds"])] if p["max_seconds"] else []
+    run(["ffmpeg", "-y", "-hide_banner", "-i", str(master), *cap,
          "-vf", vf, "-af", f"loudnorm=I={s.loudness_lufs}:TP=-1.5:LRA=11",
          "-c:v", "libx264", "-preset", "medium", "-b:v", p["video_bitrate"], "-maxrate", p["video_bitrate"],
          "-bufsize", "12M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
