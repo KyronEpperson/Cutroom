@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import fx, montage, pipeline
+from . import fx, montage, pipeline, updater
 from .google_photos import GooglePhotos, photo_to_clip
 from .captions import suggest_titles, write_captions
 
@@ -84,6 +84,22 @@ def _reset_stale_jobs() -> None:
 
 
 _reset_stale_jobs()
+_inflight = [0]  # requests being handled right now (an upload in progress keeps updates waiting)
+
+
+def _busy() -> bool:
+    if _inflight[0] > 0:
+        return True
+    for f in MEDIA.glob("*/state.json"):
+        try:
+            if json.loads(f.read_text()).get("status") == "running":
+                return True
+        except Exception:
+            pass
+    return False
+
+
+updater.start(MEDIA, _busy)
 
 
 @app.post("/api/projects")
@@ -724,10 +740,20 @@ def platforms():
     return pipeline.PLATFORMS
 
 
+@app.get("/api/update")
+def update_status():
+    return {**updater.state, "enabled": updater.enabled()}
+
+
 @app.middleware("http")
 async def _fresh_page(request, call_next):
     """The page itself is never cached, so an update shows up on a normal refresh."""
-    resp = await call_next(request)
+    counted = request.url.path != "/api/update"
+    _inflight[0] += counted
+    try:
+        resp = await call_next(request)
+    finally:
+        _inflight[0] -= counted
     if not request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-cache"
     return resp

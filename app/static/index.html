@@ -936,6 +936,19 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+// Cutroom updates itself when idle: the server restarts for a few seconds, then this page reloads into the new version.
+let hbDown = 0;
+async function heartbeat() {
+  try {
+    const r = await fetch("/api/update", { cache: "no-store" });
+    if (!r.ok) throw 0;
+    if (hbDown) { location.reload(); return; }
+  } catch {
+    if (!hbDown++) toast("Updating Cutroom… this page reloads by itself in a moment.", "ok", 60000);
+  }
+  setTimeout(heartbeat, hbDown ? 2000 : 20000);
+}
+setTimeout(heartbeat, 20000);
 // Picture-in-picture: one button pops the preview out and back in.
 async function togglePip() {
   try {
