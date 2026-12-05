@@ -153,6 +153,13 @@
   .logs .status { -webkit-mask-image:linear-gradient(transparent, #000 14px); mask-image:linear-gradient(transparent, #000 14px); }
   main > section, .center, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
   main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
+  /* Every other scroll bar (timeline, menus, text boxes): thin and dark, brighter on hover, like an editor's */
+  * { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent; }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.14); border-radius:3px; }
+  ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,.3); }
+  ::-webkit-scrollbar-button { display:none; }
   .logs { padding:10px 14px; }
   .qrow { display:flex; gap:6px; } .qrow select { flex:1; min-width:0; }
   .qnote { font-size:12px; color:var(--muted); margin-top:4px; min-height:0; }
