@@ -139,7 +139,11 @@
   button.primary { background:var(--accent); color:#fff; font-weight:600; }
   button.primary:disabled { opacity:.5; cursor:default; }
   button.mini { padding:2px 7px; font-size:12px; }
-  .stage { display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:12px; position:relative; }
+  .pipbtn { position:absolute; top:14px; right:14px; }
+  .pipnote { display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--muted); font-size:13px; margin:auto; }
+  .pipnote[hidden] { display:none; }
+  .stage.pip video { display:none; }
   video { width:100%; max-width:360px; aspect-ratio:9/16; background:#000; border-radius:10px; }
   .status { font-size:12px; color:var(--muted); white-space:pre-wrap; max-height:140px; overflow:auto; width:100%; background:#0f1115; border-radius:6px; padding:8px; }
   .logs h2 { margin:0; flex:none; }
@@ -268,6 +272,8 @@
   </section>
   <section class="stage">
     <h2 style="align-self:flex-start">3 · Preview</h2>
+    <button class="mini pipbtn" id="pipBtn" title="Play the preview in a small floating window">⧉ Pop out</button>
+    <div class="pipnote" id="pipNote" hidden>Playing in a pop-out window<button class="mini" onclick="togglePip()">Pop back in</button></div>
     <video id="player" controls playsinline></video>
   </section>
   <section class="tlpanel" id="tlPanel" hidden>
@@ -917,6 +923,22 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+// Picture-in-picture: one button pops the preview out and back in.
+async function togglePip() {
+  try {
+    if (document.pictureInPictureElement) await document.exitPictureInPicture();
+    else await $("player").requestPictureInPicture();
+  } catch (e) { toast("Pop-out isn't available: " + e.message, "err", 5000); }
+}
+function syncPip() {
+  const on = document.pictureInPictureElement === $("player");
+  $("pipBtn").textContent = on ? "⧉ Pop back in" : "⧉ Pop out";
+  $("pipNote").hidden = !on; $("player").closest(".stage").classList.toggle("pip", on);
+}
+$("pipBtn").onclick = togglePip;
+$("player").addEventListener("enterpictureinpicture", syncPip);
+$("player").addEventListener("leavepictureinpicture", syncPip);
+if (!document.pictureInPictureEnabled) $("pipBtn").hidden = true;
 init();
 </script>
 <div id="toasts"></div>
