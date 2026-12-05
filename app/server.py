@@ -14,6 +14,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -598,6 +599,29 @@ def save_to_desktop(pid: str, plat: str):
         dst, n = base.parent / f"{base.name} ({n}).mp4", n + 1
     shutil.copy2(d / "exports" / name, dst)
     return {"path": str(dst)}
+
+
+@app.get("/api/projects/{pid}/waveform/{name}")
+def waveform(pid: str, name: str, start: float = 0.0, length: float = 0.0, rate: int = 20):
+    """Loudness peaks of a song (0-100), `rate` values per second, for drawing its waveform."""
+    d = proj_dir(pid)
+    f = song_path(d, load(d), name)
+    rate = max(1, min(rate, 50))
+    cache = d / "work" / "waves" / f"{name}.{start:.2f}.{length:.2f}.{rate}.json"
+    if cache.exists():
+        return json.loads(cache.read_text())
+    sr = 8000
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(start), "-i", str(f)] + (["-t", str(length)] if length > 0 else []) + \
+          ["-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
+    y = np.frombuffer(subprocess.run(cmd, capture_output=True).stdout, dtype=np.float32)
+    step = sr // rate
+    n = len(y) // step
+    peaks = np.abs(y[:n * step]).reshape(n, step).max(axis=1) if n else np.zeros(0)
+    top = float(np.percentile(peaks, 99)) if n else 1.0
+    out = {"rate": rate, "peaks": [int(v) for v in np.clip(peaks / (top or 1) * 100, 0, 100)]}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(out))
+    return out
 
 
 @app.get("/api/platforms")

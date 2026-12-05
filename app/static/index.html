@@ -71,7 +71,7 @@
   .tltrack { position:relative; height:46px; margin-top:4px; }
   .tltrack.fx { height:20px; }
   .tltrack.aud { height:34px; }
-  .tlname { position:absolute; left:-52px; width:48px; top:50%; transform:translateY(-50%); color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.5px; }
+  .tlname { position:absolute; left:-52px; width:48px; top:50%; transform:translate(var(--sx, 0px), -50%); z-index:3; background:#0f1115; padding:4px 0; color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.5px; }
   .tllane { position:relative; height:100%; cursor:pointer; }
   .tlshot { position:absolute; top:0; height:100%; border-radius:3px; overflow:hidden; background:#262a31 center/cover no-repeat; box-shadow:inset 0 0 0 1px rgba(0,0,0,.6); }
   .tlshot.photo::after { content:"📷"; position:absolute; left:2px; bottom:1px; font-size:9px; }
@@ -79,6 +79,7 @@
   .tlfx { position:absolute; top:1px; height:18px; transform:translateX(-50%); background:#3a2a5c; border:1px solid #7b5cd6; color:#e6dcff; border-radius:9px; padding:0 6px; line-height:16px; white-space:nowrap; font-size:10px; }
   .tlfx.small { padding:0; width:12px; height:12px; top:4px; border-radius:50%; color:transparent; overflow:hidden; }
   .tlsong { position:absolute; top:0; height:100%; background:#173a2c; border:1px solid #2f8f64; border-radius:3px; overflow:hidden; }
+  .tlsong canvas { position:absolute; left:0; top:0; width:100%; height:100%; }
   .tlsong b { position:relative; z-index:1; font-weight:500; padding:2px 5px; display:block; color:#bff0d8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .tlbeat { position:absolute; bottom:0; width:1px; height:40%; background:rgba(191,240,216,.45); }
   .tlhead2 { position:absolute; top:0; bottom:0; width:2px; background:#fff; pointer-events:none; box-shadow:0 0 4px rgba(0,0,0,.8); }
@@ -419,7 +420,30 @@ function renderTimeline() {
   const songTitle = n => ((P.songs || []).find(s => s.name === n)?.title) || n.replace(/^\d+_/, "");
   $("tlAudio").innerHTML = T.songs.map(s => `<div class="tlsong" style="left:${x(s.at)};width:${x(s.length)}" title="${esc(songTitle(s.name))}${s.from ? ` (from ${s.from}s)` : ""}"><b>♪ ${esc(songTitle(s.name))}</b></div>`).join("") +
     (pps >= 8 ? T.beats.map(b => `<div class="tlbeat" style="left:${x(b)}"></div>`).join("") : "");
+  T.songs.forEach((sg, i) => drawWave($("tlAudio").children[i], sg, pps));
   movePlayhead();
+}
+// Waveforms: loudness peaks per song segment, fetched once and redrawn on zoom.
+const WAVES = {};
+async function drawWave(box, sg, pps) {
+  if (!box) return;
+  const key = `${sg.name}|${sg.from}|${sg.length}`;
+  if (!WAVES[key]) {
+    WAVES[key] = api(`/api/projects/${P.id}/waveform/${encodeURIComponent(sg.name)}?start=${sg.from}&length=${sg.length}&rate=20`).catch(() => null);
+  }
+  const w = await WAVES[key]; if (!w || !box.isConnected) return;
+  const W = Math.max(1, Math.round(sg.length * pps)), H = box.clientHeight || 34, dpr = window.devicePixelRatio || 1;
+  const c = document.createElement("canvas"); c.width = Math.min(W * dpr, 32000); c.height = H * dpr;
+  const g = c.getContext("2d"), sx = c.width / w.peaks.length, mid = c.height / 2;
+  g.fillStyle = "rgba(120, 220, 170, .55)";
+  // One bar per pixel column: take the loudest peak that falls in it.
+  for (let px = 0; px < c.width; px++) {
+    const a = Math.floor(px / sx), b = Math.max(a + 1, Math.floor((px + 1) / sx));
+    let v = 0; for (let k = a; k < b && k < w.peaks.length; k++) v = Math.max(v, w.peaks[k]);
+    const h = Math.max(1, v / 100 * (c.height * 0.9));
+    g.fillRect(px, mid - h / 2, 1, h);
+  }
+  box.querySelector("canvas")?.remove(); box.prepend(c);
 }
 const fmtClock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 let curShot = -1;
@@ -438,6 +462,7 @@ function movePlayhead() {
 $("player").addEventListener("timeupdate", movePlayhead);
 $("player").addEventListener("seeked", movePlayhead);
 (function tick() { if (!$("player").paused) movePlayhead(); requestAnimationFrame(tick); })();
+$("tlScroll").addEventListener("scroll", () => $("tlInner").style.setProperty("--sx", $("tlScroll").scrollLeft + "px"));
 $("tlZoom").oninput = () => { const sc = $("tlScroll"), t = $("player").currentTime || 0; tlKey = ""; renderTimeline(); sc.scrollLeft = t * +$("tlZoom").value - sc.clientWidth / 2; };
 $("tlInner").addEventListener("click", e => {
   const r = $("tlInner").getBoundingClientRect(), t = (e.clientX - r.left - 52) / +$("tlZoom").value;
