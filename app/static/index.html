@@ -61,6 +61,27 @@
   .song.on .use { color:var(--accent); font-weight:600; }
   .song .x { padding:0 7px; flex:none; }
   .saves { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; width:100%; justify-content:center; }
+  .tl { width:100%; background:#0f1115; border:1px solid var(--line); border-radius:8px; padding:8px; font-size:11px; }
+  .tlhead { display:flex; justify-content:space-between; align-items:center; color:var(--muted); margin-bottom:6px; }
+  .tlhead input { width:110px; vertical-align:middle; }
+  .tlscroll { overflow-x:auto; overflow-y:hidden; position:relative; }
+  .tlinner { position:relative; padding-left:52px; min-width:100%; }
+  .tlruler { position:relative; height:16px; color:var(--muted); cursor:pointer; }
+  .tlruler span { position:absolute; top:0; border-left:1px solid var(--line); padding-left:3px; font-size:10px; height:14px; }
+  .tltrack { position:relative; height:46px; margin-top:4px; }
+  .tltrack.fx { height:20px; }
+  .tltrack.aud { height:34px; }
+  .tlname { position:absolute; left:-52px; width:48px; top:50%; transform:translateY(-50%); color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.5px; }
+  .tllane { position:relative; height:100%; cursor:pointer; }
+  .tlshot { position:absolute; top:0; height:100%; border-radius:3px; overflow:hidden; background:#262a31 center/cover no-repeat; box-shadow:inset 0 0 0 1px rgba(0,0,0,.6); }
+  .tlshot.photo::after { content:"📷"; position:absolute; left:2px; bottom:1px; font-size:9px; }
+  .tlshot.cur { box-shadow:inset 0 0 0 2px var(--accent); }
+  .tlfx { position:absolute; top:1px; height:18px; transform:translateX(-50%); background:#3a2a5c; border:1px solid #7b5cd6; color:#e6dcff; border-radius:9px; padding:0 6px; line-height:16px; white-space:nowrap; font-size:10px; }
+  .tlfx.small { padding:0; width:12px; height:12px; top:4px; border-radius:50%; color:transparent; overflow:hidden; }
+  .tlsong { position:absolute; top:0; height:100%; background:#173a2c; border:1px solid #2f8f64; border-radius:3px; overflow:hidden; }
+  .tlsong b { position:relative; z-index:1; font-weight:500; padding:2px 5px; display:block; color:#bff0d8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tlbeat { position:absolute; bottom:0; width:1px; height:40%; background:rgba(191,240,216,.45); }
+  .tlhead2 { position:absolute; top:0; bottom:0; width:2px; background:#fff; pointer-events:none; box-shadow:0 0 4px rgba(0,0,0,.8); }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -161,6 +182,18 @@
     <h2 style="align-self:flex-start">3 · Preview</h2>
     <div class="tabs" id="tabs"></div>
     <video id="player" controls playsinline></video>
+    <div class="tl" id="tl" hidden>
+      <div class="tlhead"><span id="tlInfo">Timeline</span><span>Zoom <input type="range" id="tlZoom" min="4" max="120" value="24"></span></div>
+      <div class="tlscroll" id="tlScroll">
+        <div class="tlinner" id="tlInner">
+          <div class="tlruler" id="tlRuler"></div>
+          <div class="tltrack"><span class="tlname">Video</span><div class="tllane" id="tlVideo"></div></div>
+          <div class="tltrack fx"><span class="tlname">Trans.</span><div class="tllane" id="tlFx"></div></div>
+          <div class="tltrack aud"><span class="tlname">Music</span><div class="tllane" id="tlAudio"></div></div>
+          <div class="tlhead2" id="tlPlay"></div>
+        </div>
+      </div>
+    </div>
     <div class="summary" id="summary"></div>
     <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
   </section>
@@ -280,6 +313,7 @@ function render(full) {
   $("summary").innerHTML = (P.summary || []).map(s =>
     s.bpm ? `Montage: ${s.cuts} shots at ${s.bpm} BPM, ${s.kept}s` : `${s.source.slice(3)}: ${s.original}s → ${s.kept}s (${s.cuts} cuts)`).join("<br>");
   renderCaps();
+  renderTimeline();
 }
 
 function renderCaps() {
@@ -363,6 +397,53 @@ async function saveDesktop(k, btn) {
   } catch (e) { toast("Couldn't save: " + e.message, "err", 8000); }
   btn.disabled = false; btn.textContent = was;
 }
+// ---- Timeline: what the montage is made of, in video time ----
+const FXNAME = { hlslice: "Slice ←", hrslice: "Slice →", vuslice: "Slice ↑", vdslice: "Slice ↓", slideleft: "Slide ←", slideup: "Slide ↑",
+  smoothleft: "Smooth ←", zoomin: "Zoom in", fadewhite: "Flash", fade: "Fade" };
+let tlKey = "";
+function renderTimeline() {
+  const T = P.timeline;
+  if (!T || !T.shots?.length) { $("tl").hidden = true; tlKey = ""; return; }
+  $("tl").hidden = false;
+  const pps = +$("tlZoom").value, key = JSON.stringify([T.duration, T.shots.length, T.transitions.length, pps]);
+  if (key === tlKey) return;
+  tlKey = key;
+  const W = Math.ceil(T.duration * pps), x = t => (t * pps).toFixed(1) + "px";
+  $("tlInner").style.width = W + 60 + "px";
+  $("tlInfo").textContent = `Timeline · ${T.shots.length} shots · ${T.transitions.length} transitions · ${T.songs.length} song${T.songs.length === 1 ? "" : "s"} · ${fmtDur(T.duration)}`;
+  const step = [1, 2, 5, 10, 15, 30, 60, 120].find(s => s * pps >= 60) || 300;
+  let r = ""; for (let t = 0; t <= T.duration; t += step) r += `<span style="left:${x(t)}">${fmtClock(t)}</span>`;
+  $("tlRuler").innerHTML = r;
+  $("tlVideo").innerHTML = T.shots.map((s, i) => `<div class="tlshot ${s.photo ? "photo" : ""}" data-i="${i}" style="left:${x(s.at)};width:${x(s.length)};${s.length * pps >= 8 ? `background-image:url('/api/projects/${P.id}/thumb/${encodeURIComponent(s.clip)}')` : ""}" title="Shot ${i + 1}: ${esc(s.clip.slice(3))}\n${s.at.toFixed(2)}s, ${s.length.toFixed(2)}s long${s.photo ? "" : `\nfrom ${s.src.toFixed(1)}s in the clip`}"></div>`).join("");
+  $("tlFx").innerHTML = T.transitions.map(f => `<div class="tlfx ${pps < 30 ? "small" : ""}" style="left:${x(f.at + f.dur / 2)}" title="${FXNAME[f.type] || f.type} transition at ${f.at.toFixed(2)}s (${f.dur}s)">${FXNAME[f.type] || f.type}</div>`).join("");
+  const songTitle = n => ((P.songs || []).find(s => s.name === n)?.title) || n.replace(/^\d+_/, "");
+  $("tlAudio").innerHTML = T.songs.map(s => `<div class="tlsong" style="left:${x(s.at)};width:${x(s.length)}" title="${esc(songTitle(s.name))}${s.from ? ` (from ${s.from}s)` : ""}"><b>♪ ${esc(songTitle(s.name))}</b></div>`).join("") +
+    (pps >= 8 ? T.beats.map(b => `<div class="tlbeat" style="left:${x(b)}"></div>`).join("") : "");
+  movePlayhead();
+}
+const fmtClock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+let curShot = -1;
+function movePlayhead() {
+  const T = P?.timeline; if (!T || $("tl").hidden) return;
+  const t = $("player").currentTime || 0, pps = +$("tlZoom").value;
+  $("tlPlay").style.left = 52 + t * pps + "px";
+  const i = T.shots.findIndex(s => t >= s.at && t < s.at + s.length);
+  if (i !== curShot) {
+    document.querySelector(".tlshot.cur")?.classList.remove("cur");
+    document.querySelector(`.tlshot[data-i="${i}"]`)?.classList.add("cur"); curShot = i;
+  }
+  const sc = $("tlScroll"), px = t * pps + 52;
+  if (!$("player").paused && (px < sc.scrollLeft + 40 || px > sc.scrollLeft + sc.clientWidth - 40)) sc.scrollLeft = px - 80;
+}
+$("player").addEventListener("timeupdate", movePlayhead);
+$("player").addEventListener("seeked", movePlayhead);
+(function tick() { if (!$("player").paused) movePlayhead(); requestAnimationFrame(tick); })();
+$("tlZoom").oninput = () => { const sc = $("tlScroll"), t = $("player").currentTime || 0; tlKey = ""; renderTimeline(); sc.scrollLeft = t * +$("tlZoom").value - sc.clientWidth / 2; };
+$("tlInner").addEventListener("click", e => {
+  const r = $("tlInner").getBoundingClientRect(), t = (e.clientX - r.left - 52) / +$("tlZoom").value;
+  if (t < 0 || !$("player").src) return;
+  $("player").currentTime = Math.min(t, (P.timeline?.duration || t) - 0.05); movePlayhead();
+});
 function libError(msg) { $("libErr").textContent = msg; setTimeout(() => { if ($("libErr").textContent === msg) $("libErr").textContent = ""; }, 8000); }
 async function setSkip(skip) {
   try { P = { ...P, ...(await api(`/api/projects/${P.id}/skip`, json("PUT", { skip }))) }; }

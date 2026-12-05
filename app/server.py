@@ -378,6 +378,7 @@ def _job(d: Path, body: RunBody) -> None:
             photos = {d / "uploads" / c for c in use if meta.get(c, {}).get("kind") == "photo"}
             info = montage.make_montage([d / "uploads" / c for c in use], [d / "music" / n for n in playlist],
                                         master, work, ms, photos=photos, log=lambda m: _log(d, st, m))
+            st["timeline"] = info["timeline"]
             st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
                               "cuts": info["shots"], "bpm": info["bpm"]}]
             srt.write_text("")
@@ -387,6 +388,7 @@ def _job(d: Path, body: RunBody) -> None:
             _log(d, st, "Writing platform captions")
             st["captions"] = write_captions("", body.notes)
         elif body.style != "montage" and (body.stage == "full" or not master.exists()):
+            st["timeline"] = None
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
             parts, summary = [], []

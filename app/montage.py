@@ -168,7 +168,7 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
 
     # Chain shots in groups (a full song can mean hundreds of cuts, too many for one ffmpeg command):
     # inside a group, hard cuts by concat and transitions by xfade; groups are then joined end to end.
-    groups, total = [], 0.0
+    groups, total, fades = [], 0.0, []
     for g0 in range(0, len(parts), GROUP):
         grp = parts[g0:g0 + GROUP]
         inputs, chain, label, t = [], [], None, 0.0
@@ -181,7 +181,9 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
                 continue
             out = f"[v{i}]"
             if grp[i - 1][2]:
-                chain.append(f"{label}{cur}xfade=transition={rng.choice(TRANSITIONS)}:duration={td}:offset={t:.3f}{out}")
+                kind = rng.choice(TRANSITIONS)
+                chain.append(f"{label}{cur}xfade=transition={kind}:duration={td}:offset={t:.3f}{out}")
+                fades.append({"at": round(total + t, 3), "type": kind, "dur": td})
             else:
                 chain.append(f"{label}{cur}concat=n=2:v=1:a=0,settb=1/30000{out}")
             label, t = out, t + length
@@ -207,7 +209,7 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
         raise RuntimeError(f"Montage video came out short ({vdur:.1f}s of {total:.1f}s); please report this")
     for f in [*work.glob("shot_*.mp4"), *groups, lst]:
         f.unlink(missing_ok=True)
-    return {"shots": len(parts), "seconds": round(total, 2)}
+    return {"shots": len(parts), "seconds": round(total, 2), "transitions": fades}
 
 
 def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: Path, s: MontageSettings,
@@ -251,4 +253,16 @@ def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: P
         log(f"Planned {len(shots)} shots over {offset:.0f}s")
     info = render(shots, mix, dst, work, s0, log)
     mix.unlink(missing_ok=True)
-    return {**info, "bpm": round(float(np.median(bpms))) if bpms else 0, "songs": len(parts)}
+    # What the timeline view shows: every shot, transition, song and beat, in master-video time.
+    t, tl_shots = 0.0, []
+    for sh in shots:
+        tl_shots.append({"clip": Path(sh["clip"]).name, "at": round(t, 3), "length": sh["length"],
+                         "src": sh["start"], "photo": Path(sh["clip"]) in photos})
+        t += sh["length"]
+    t, tl_songs = 0.0, []
+    for song, start, length in parts:
+        tl_songs.append({"name": song.name, "at": round(t, 3), "length": round(length, 3), "from": round(start, 3)})
+        t += length
+    timeline = {"duration": info["seconds"], "shots": tl_shots, "transitions": info.pop("transitions"),
+                "songs": tl_songs, "beats": [round(b, 3) for b in beats]}
+    return {**info, "bpm": round(float(np.median(bpms))) if bpms else 0, "songs": len(parts), "timeline": timeline}
