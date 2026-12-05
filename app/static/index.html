@@ -13,6 +13,15 @@
   header h1 span { color:var(--accent); }
   header .pid { color:var(--muted); font-size:12px; margin-left:auto; }
   html, body { overflow-x:hidden; }
+  /* Editor layout on wide screens: panels scroll on their own, the timeline stays docked at the bottom. */
+  @media (min-width: 1101px) {
+    body { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+    header { flex:none; }
+    main { flex:1; min-height:0; }
+    main > section { overflow-y:auto; }
+    .tlpanel { flex:none; }
+    .stage video { max-height:calc(100% - 140px); width:auto; max-width:100%; }
+  }
   main > section { min-width:0; }
   main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 360px; gap:16px; padding:16px 20px; }
   @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
@@ -63,8 +72,8 @@
   .song.on .use { color:var(--accent); font-weight:600; }
   .song .x { padding:0 7px; flex:none; }
   .saves { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; width:100%; justify-content:center; }
-  .tlpanel { grid-column:1 / -1; position:relative; padding-bottom:16px; --vh:46px; --fh:20px; --ah:34px; }
-  .tlgrip { position:absolute; bottom:0; left:0; right:0; height:14px; cursor:ns-resize; touch-action:none; }
+  .tlpanel { position:relative; margin:0 20px 16px; padding-top:16px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding-left:14px; padding-right:14px; padding-bottom:10px; --vh:46px; --fh:20px; --ah:34px; }
+  .tlgrip { position:absolute; top:0; left:0; right:0; height:14px; cursor:ns-resize; touch-action:none; }
   .tlgrip::after { content:""; position:absolute; left:50%; top:5px; width:44px; height:4px; margin-left:-22px; border-radius:2px; background:var(--line); }
   .tlgrip:hover::after, .tlpanel.drag .tlgrip::after { background:var(--accent); }
   .tltitle { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); font-weight:600; margin-right:8px; }
@@ -97,6 +106,20 @@
   .tlzoom button { padding:0 7px; line-height:20px; }
   .tlscroll { overscroll-behavior-x:contain; }
   .tlhead2 { position:absolute; top:0; bottom:0; width:2px; background:#fff; pointer-events:none; box-shadow:0 0 4px rgba(0,0,0,.8); }
+  header { gap:8px; }
+  .pname { background:transparent; border:1px solid transparent; color:var(--text); font-size:15px; font-weight:600; padding:4px 8px; border-radius:6px; width:min(280px, 30vw); margin-left:12px; }
+  .pname:hover, .pname:focus { border-color:var(--line); outline:none; background:#0f1115; }
+  .saved { color:var(--muted); font-size:12px; }
+  .saved.dirty { color:#ffb36b; }
+  .hsp { flex:1; }
+  .projmenu { position:fixed; top:52px; right:20px; z-index:40; width:min(380px, calc(100vw - 32px)); max-height:70vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.5); padding:8px; }
+  .pmhead { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:1px; padding:4px 6px 8px; }
+  .pm { display:flex; gap:10px; align-items:center; padding:6px; border-radius:8px; cursor:pointer; }
+  .pm:hover { background:#0f1115; }
+  .pm.cur { outline:1.5px solid var(--accent); }
+  .pm img, .pm .noimg { width:44px; height:44px; border-radius:6px; object-fit:cover; background:#0f1115; flex:none; }
+  .pm b { display:block; font-weight:500; font-size:13px; }
+  .pm small { color:var(--muted); font-size:11px; }
   .libempty { color:var(--muted); font-size:12px; padding:8px 0; }
   label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   label output { float:right; color:var(--text); }
@@ -126,7 +149,15 @@
 </style>
 </head>
 <body>
-<header><h1>cut<span>room</span></h1><span class="pid" id="pid"></span><button class="mini" id="newProj">New project</button></header>
+<header><h1>cut<span>room</span></h1>
+  <input id="projName" class="pname" placeholder="Untitled project" maxlength="80" title="Project name">
+  <span class="saved" id="savedAt"></span>
+  <span class="hsp"></span>
+  <button class="mini" id="saveProj" title="Save (Ctrl+S)">Save</button>
+  <button class="mini" id="openProj">Projects</button>
+  <button class="mini" id="newProj">New project</button>
+  <span class="pid" id="pid"></span></header>
+<div class="projmenu" id="projMenu" hidden><div class="pmhead">Your projects</div><div id="projList"></div></div>
 <main>
   <!-- Left: clips + auto-edit settings -->
   <section>
@@ -216,6 +247,7 @@
     </div>
     <div class="err" id="capErr"></div>
   </section>
+</main>
   <section class="tlpanel" id="tlPanel" hidden>
     <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
     <div class="tl" id="tl">
@@ -231,7 +263,6 @@
       </div>
     </div>
   </section>
-</main>
 <script>
 const $ = id => document.getElementById(id);
 const LIMITS = { tiktok: 2200, instagram: 2200, x: 280, youtube: 5000 };
@@ -296,6 +327,8 @@ function settings() {
 function render(full) {
   $("pid").textContent = "project " + P.id;
   if (full) {
+    $("projName").value = P.name && P.name !== "Untitled project" ? P.name : "";
+    showSaved(P.saved_at);
     for (const [k, fmt] of Object.entries(FIELDS)) {
       $(k).value = P.settings[k]; $("o_" + k).textContent = fmt(P.settings[k]);
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
@@ -485,9 +518,9 @@ $("player").addEventListener("seeked", movePlayhead);
 $("tlScroll").addEventListener("scroll", () => $("tlInner").style.setProperty("--sx", $("tlScroll").scrollLeft + "px"));
 // Panel height: drag the grip; tracks grow with it (video most, music next). Remembered per browser.
 function setTlHeight(h) {
-  h = Math.max(120, Math.min(window.innerHeight * 0.8, h));
-  const tracks = h - 70, v = Math.round(tracks * 0.55), f = Math.max(18, Math.round(tracks * 0.12)), a = tracks - v - f;
-  const pnl = $("tlPanel"); pnl.style.setProperty("--vh", v + "px"); pnl.style.setProperty("--fh", f + "px"); pnl.style.setProperty("--ah", a + "px");
+  h = Math.max(130, Math.min(window.innerHeight * 0.6, h));
+  const tracks = h - 74, v = Math.round(tracks * 0.55), f = Math.max(18, Math.round(tracks * 0.12)), a = tracks - v - f;
+  const pnl = $("tlPanel"); pnl.style.height = h + "px"; pnl.style.setProperty("--vh", v + "px"); pnl.style.setProperty("--fh", f + "px"); pnl.style.setProperty("--ah", a + "px");
   try { localStorage.setItem("cutroom_tlh", h); } catch {}
   tlKey = ""; if (P?.timeline) renderTimeline();
 }
@@ -495,10 +528,10 @@ function setTlHeight(h) {
   let saved = 170; try { saved = +localStorage.getItem("cutroom_tlh") || 170; } catch {}
   setTlHeight(saved);
   let y0 = 0, h0 = 0;
-  const move = e => setTlHeight(h0 + (e.clientY - y0));
+  const move = e => setTlHeight(h0 - (e.clientY - y0));  // drag the top edge up to grow
   const up = () => { $("tlPanel").classList.remove("drag"); removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
   $("tlGrip").addEventListener("pointerdown", e => {
-    e.preventDefault(); y0 = e.clientY; h0 = $("tlPanel").querySelector(".tlinner").offsetHeight + 60;
+    e.preventDefault(); y0 = e.clientY; h0 = $("tlPanel").offsetHeight;
     $("tlPanel").classList.add("drag"); addEventListener("pointermove", move); addEventListener("pointerup", up);
   });
 })();
@@ -760,7 +793,52 @@ $("saveCaps").onclick = async () => {
   P = { ...P, ...(await api(`/api/projects/${P.id}/captions`, json("PUT", { captions: c }))) }; $("capErr").textContent = "Saved.";
 };
 $("regen").onclick = async () => { $("capErr").textContent = "Writing…"; P = { ...P, ...(await api(`/api/projects/${P.id}/captions/regenerate`, { method: "POST" })) }; renderCaps(); };
-$("newProj").onclick = async () => { localStorage.removeItem("cutroom_pid"); location.reload(); };
+// ---- Saving: everything you set is saved to this PC, automatically and with Save / Ctrl+S ----
+function draft() {
+  const caps = {}; for (const k of Object.keys(PLATS).filter(k => k in LIMITS)) { const t = $("cap_" + k); if (t) caps[k] = t.value; }
+  return { name: $("projName").value, settings: settings(), montage: montageSettings(), style: STYLE, notes: $("notes").value,
+           titles: TITLES, captions: { ...(P.captions || {}), ...caps }, srt: $("srt").value };
+}
+function showSaved(ts, dirty) {
+  const el = $("savedAt");
+  el.classList.toggle("dirty", !!dirty);
+  if (dirty) { el.textContent = "Unsaved changes"; return; }
+  el.textContent = ts ? "Saved " + new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+}
+let saveTimer = null, saving = null;
+async function saveProject(manual) {
+  clearTimeout(saveTimer);
+  if (!P || P.status === "running" && !manual) return;
+  try {
+    saving = api(`/api/projects/${P.id}/draft`, json("PUT", draft()));
+    const r = await saving; P.saved_at = r.saved_at; P.name = $("projName").value || "Untitled project"; showSaved(r.saved_at);
+    if (manual) toast("Project saved", "ok", 2000);
+  } catch (e) { $("savedAt").textContent = "Couldn't save: " + e.message; }
+}
+function markDirty() { showSaved(null, true); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProject(false), 1500); }
+// Any change in the settings panels autosaves a moment later.
+document.querySelector("main").addEventListener("input", e => { if (e.target.closest("section") && !e.target.closest("#tlPanel") && e.target.type !== "file") markDirty(); });
+document.querySelector("main").addEventListener("change", e => { if (e.target.type !== "file" && !e.target.closest("#tlPanel")) markDirty(); });
+$("projName").addEventListener("input", markDirty);
+$("projName").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
+$("saveProj").onclick = () => saveProject(true);
+addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveProject(true); } });
+addEventListener("beforeunload", () => { if ($("savedAt").classList.contains("dirty")) navigator.sendBeacon?.call(navigator, `/api/projects/${P.id}/draft-beacon`, new Blob([JSON.stringify(draft())], { type: "application/json" })); });
+async function switchProject(id) {
+  if ($("savedAt").classList.contains("dirty")) await saveProject(false);
+  localStorage.setItem("cutroom_pid", id); location.reload();
+}
+$("openProj").onclick = async e => {
+  e.stopPropagation();
+  const m = $("projMenu"); if (!m.hidden) { m.hidden = true; return; }
+  const list = await api("/api/projects");
+  $("projList").innerHTML = list.map(x => `<div class="pm ${x.id === P.id ? "cur" : ""}" onclick="switchProject('${x.id}')">
+      ${x.cover ? `<img src="/api/projects/${x.id}/thumb/${encodeURIComponent(x.cover)}" alt="">` : `<div class="noimg"></div>`}
+      <div><b>${esc(x.name)}</b><small>${x.clips} item${x.clips === 1 ? "" : "s"} · ${x.songs} song${x.songs === 1 ? "" : "s"} · saved ${new Date(x.saved * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</small></div></div>`).join("");
+  m.hidden = false;
+};
+addEventListener("click", e => { if (!e.target.closest("#projMenu")) $("projMenu").hidden = true; });
+$("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 init();
 </script>
 <div id="toasts"></div>

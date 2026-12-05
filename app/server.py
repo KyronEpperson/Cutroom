@@ -99,6 +99,63 @@ def create_project():
     return st
 
 
+@app.get("/api/projects")
+def list_projects():
+    """Every project, newest first, for the Projects menu."""
+    out = []
+    for f in MEDIA.glob("*/state.json"):
+        try:
+            st = json.loads(f.read_text())
+        except Exception:
+            continue
+        if not re.fullmatch(r"[a-f0-9]{12}", st.get("id", "")):
+            continue
+        out.append({"id": st["id"], "name": st.get("name") or "Untitled project", "clips": len(st.get("clips", [])),
+                    "songs": len(st.get("songs", [])), "status": st.get("status"), "saved": st.get("saved_at") or f.stat().st_mtime,
+                    "cover": st["clips"][0] if st.get("clips") else None})
+    return sorted(out, key=lambda x: -x["saved"])
+
+
+class Draft(BaseModel):
+    name: str | None = None
+    settings: dict | None = None
+    montage: dict | None = None
+    style: str | None = None
+    notes: str | None = None
+    titles: list[dict] | None = None
+    captions: dict | None = None
+    srt: str | None = None
+
+
+@app.put("/api/projects/{pid}/draft")
+def save_draft(pid: str, body: Draft):
+    """Saves the current settings without rendering, so nothing is lost on refresh or when switching projects."""
+    d = proj_dir(pid)
+    st = load(d)
+    if body.name is not None:
+        st["name"] = body.name.strip()[:80] or "Untitled project"
+    if body.settings is not None:
+        st["settings"] = asdict(pipeline.EditSettings(**{**st["settings"], **{k: v for k, v in body.settings.items()
+                                                                              if k in pipeline.EditSettings.__dataclass_fields__}}))
+    if body.montage is not None:
+        st["montage"] = asdict(montage.MontageSettings(**{**st.get("montage", {}), **{k: v for k, v in body.montage.items()
+                                                                                      if k in montage.MontageSettings.__dataclass_fields__}}))
+    for k in ("style", "notes", "titles", "captions"):
+        if getattr(body, k) is not None:
+            st[k] = getattr(body, k)
+    if body.srt is not None and st["status"] != "running":
+        (d / "work" / "captions.srt").write_text(body.srt)
+    st["saved_at"] = time.time()
+    save(d, st)
+    return {"saved_at": st["saved_at"]}
+
+
+@app.post("/api/projects/{pid}/draft-beacon")
+def save_draft_beacon(pid: str, body: Draft):
+    """Same as PUT /draft; browsers send this when the tab closes with unsaved changes."""
+    return save_draft(pid, body)
+
+
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
     d = proj_dir(pid)
