@@ -118,6 +118,7 @@
   .projmenu { position:fixed; top:52px; right:20px; z-index:40; width:min(380px, calc(100vw - 32px)); max-height:70vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.5); padding:8px; }
   .dlmenu { width:260px; }
   .dlmenu button { display:block; width:100%; text-align:left; margin:2px 0; }
+  .dlmenu button.on { background:var(--accent); color:#fff; }
   .pmhead { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:1px; padding:4px 6px 8px; }
   .pm { display:flex; gap:10px; align-items:center; padding:6px; border-radius:8px; cursor:pointer; }
   .pm:hover { background:#0f1115; }
@@ -140,8 +141,6 @@
   button.mini { padding:2px 7px; font-size:12px; }
   .stage { display:flex; flex-direction:column; align-items:center; gap:12px; }
   video { width:100%; max-width:360px; aspect-ratio:9/16; background:#000; border-radius:10px; }
-  .tabs { display:flex; gap:6px; }
-  .tabs button.on { background:var(--accent); color:#fff; }
   .status { font-size:12px; color:var(--muted); white-space:pre-wrap; max-height:140px; overflow:auto; width:100%; background:#0f1115; border-radius:6px; padding:8px; }
   .logs h2 { margin-bottom:6px; }
   .logs { padding:10px 14px; }
@@ -163,10 +162,12 @@
   <span class="saved" id="savedAt"></span>
   <span class="hsp"></span>
   <button class="mini" id="saveProj" title="Save (Ctrl+S)">Save</button>
+  <button class="mini" id="pvBtn" title="Pick which finished video plays in the preview" disabled>Preview ▾</button>
   <button class="mini" id="dlBtn" title="Save a finished video to your Desktop" disabled>Download ▾</button>
   <button class="mini" id="openProj">Projects</button>
   <button class="mini" id="newProj">New project</button>
   <span class="pid" id="pid"></span></header>
+<div class="projmenu dlmenu" id="pvMenu" hidden><div class="pmhead">Preview</div><div id="pvList"></div></div>
 <div class="projmenu dlmenu" id="dlMenu" hidden><div class="pmhead">Save to Desktop</div><div id="dlList"></div></div>
 <div class="projmenu" id="projMenu" hidden><div class="pmhead">Your projects</div><div id="projList"></div></div>
 <main>
@@ -238,7 +239,6 @@
   <div class="center">
   <section class="stage">
     <h2 style="align-self:flex-start">3 · Preview</h2>
-    <div class="tabs" id="tabs"></div>
     <video id="player" controls playsinline></video>
   </section>
   <section class="tlpanel" id="tlPanel" hidden>
@@ -374,9 +374,11 @@ function render(full) {
   $("go").textContent = running ? "Working…" : "Auto-edit";
   $("status").textContent = P.log.length ? P.log.join("\n") : $("status").textContent;
   $("status").scrollTop = 1e9;
-  $("tabs").innerHTML = Object.keys(P.exports).map(k =>
-    `<button class="${current === k ? "on" : ""}" onclick="preview('exports','${P.exports[k]}','${k}')">${PLATS[k].label}</button>`).join("");
   const ex = Object.keys(P.exports);
+  $("pvBtn").disabled = !ex.length;
+  $("pvBtn").textContent = (current && PLATS[current] ? `Preview: ${PLATS[current].label}` : playing ? "Preview: library clip" : "Preview") + " ▾";
+  $("pvList").innerHTML = ex.map(k =>
+    `<button class="mini ${current === k ? "on" : ""}" onclick="preview('exports','${P.exports[k]}','${k}'); $('pvMenu').hidden = true">▶ ${PLATS[k].label}</button>`).join("");
   $("dlBtn").disabled = !ex.length || running;
   $("dlList").innerHTML = ex.map(k => `<button class="mini" onclick="saveDesktop('${k}', this)">💾 ${PLATS[k].label}</button>`).join("");
   if ($("dlBtn").disabled) $("dlMenu").hidden = true;
@@ -859,12 +861,17 @@ $("openProj").onclick = async e => {
 addEventListener("click", e => {
   if (!e.target.closest("#projMenu")) $("projMenu").hidden = true;
   if (!e.target.closest("#dlMenu")) $("dlMenu").hidden = true;
+  if (!e.target.closest("#pvMenu")) $("pvMenu").hidden = true;
 });
-$("dlBtn").onclick = e => {
-  e.stopPropagation(); $("projMenu").hidden = true;
-  const m = $("dlMenu"), r = $("dlBtn").getBoundingClientRect();
-  m.style.right = Math.max(16, innerWidth - r.right) + "px"; m.hidden = !m.hidden;
-};
+function dropMenu(btn, menu) {
+  $(btn).onclick = e => {
+    e.stopPropagation();
+    const m = $(menu), r = $(btn).getBoundingClientRect(), was = m.hidden;
+    ["projMenu", "dlMenu", "pvMenu"].forEach(id => $(id).hidden = true);
+    m.style.right = Math.max(16, innerWidth - r.right) + "px"; m.hidden = !was;
+  };
+}
+dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 init();
 </script>
