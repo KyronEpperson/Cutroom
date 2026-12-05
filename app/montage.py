@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .pipeline import FPS, H, W, probe, run
+from .pipeline import FPS, W, probe, run, size
 
 SR = 11025
 HOP = 256
@@ -34,6 +34,7 @@ class MontageSettings:
     grade: str = "cinematic"
     music_start: float = 0.0        # where in the song to start
     seed: int = 7
+    width: int = W                  # output width; height is width * 16 / 9
     order: str = "random"           # "random", "custom" (library order), "beatfit" (library order, small swaps to fit the beat)
 
 
@@ -160,7 +161,7 @@ def render(shots: list[dict], song: Path, dst: Path, work: Path, s: MontageSetti
         p = work / f"shot_{i:03d}.mp4"
         run(["ffmpeg", "-y", "-hide_banner", "-ss", str(sh["start"]), "-i", str(sh["clip"]),
              "-frames:v", str(round((sh["length"] + extra) * FPS)), "-an",
-             "-vf", f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},{grade},tpad=stop_mode=clone:stop=-1",
+             "-vf", f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={size(s.width)[0]}:{size(s.width)[1]}:flags=lanczos,setsar=1,fps={FPS},{grade},tpad=stop_mode=clone:stop=-1",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(p)])
         parts.append((p, sh["length"], extra))
         if log and len(shots) > 60 and (i + 1) % 50 == 0:

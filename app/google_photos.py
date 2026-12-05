@@ -146,13 +146,14 @@ class GooglePhotos:
             return raw
         clip = dst_dir / (stem + ".mp4")
         photo_to_clip(raw, clip)
-        raw.unlink(missing_ok=True)
-        return clip
+        return clip  # the original stays next to the clip (same name, .img) for sharper 2K/4K renders
 
 
-def photo_to_clip(raw: Path, clip: Path) -> None:
+def photo_to_clip(raw: Path, clip: Path, width: int = 1080) -> None:
     """A still photo becomes a 3-second vertical clip with a slow zoom, so both edit styles can use it."""
+    w, h = width, width * 16 // 9
+    big = f"{w * 3 // 2}:{h * 3 // 2}"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(raw), "-t", "3",
-                    "-vf", "scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,zoompan=z='min(zoom+0.0012,1.12)':d=90:x='iw/2-(iw/zoom/2)':"
-                           "y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,format=yuv420p",
+                    "-vf", f"scale={big}:force_original_aspect_ratio=increase,crop={big},zoompan=z='min(zoom+0.0012,1.12)':d=90:x='iw/2-(iw/zoom/2)':"
+                           f"y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30,format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(clip)], check=True)

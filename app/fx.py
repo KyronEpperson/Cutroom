@@ -55,7 +55,7 @@ POSITIONS = {"top": 0.22, "middle": 0.38, "low": 0.56}
 def _title_layer(text: str, color: str, ypos: float = 0.38) -> np.ndarray:
     """RGBA layer with the title fitted to ~92% of the frame width."""
     text = text.strip().upper()
-    size = 400
+    size = 400 * W // 1080
     while size > 40:
         f = _font(size)
         l, t, r, b = f.getbbox(text)
@@ -92,6 +92,10 @@ def _zoom(frame: np.ndarray, z: float) -> np.ndarray:
 
 def apply_titles(src: Path, dst: Path, titles: list[dict], log=print) -> None:
     """titles: [{"text", "start", "end", "color"?}] in seconds on the master timeline."""
+    global W, H  # work at the master's own size (720p up to 4K)
+    info = probe(src)
+    if info.get("width") and info.get("height"):
+        W, H = int(info["width"]) // 2 * 2, int(info["height"]) // 2 * 2
     titles = [t for t in titles if str(t.get("text", "")).strip() and float(t["end"]) > float(t["start"])]
     if not titles:
         raise ValueError("no titles")

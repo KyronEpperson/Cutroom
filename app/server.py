@@ -11,7 +11,7 @@ import subprocess
 import threading
 import traceback
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -189,10 +189,9 @@ async def upload(pid: str, files: list[UploadFile]):
                 await asyncio.to_thread(photo_to_clip, dst, clip)
             except Exception:
                 clip.unlink(missing_ok=True)
-                raise HTTPException(400, f"Couldn't read the photo {name}")
-            finally:
                 dst.unlink(missing_ok=True)
-            dst = clip
+                raise HTTPException(400, f"Couldn't read the photo {name}")
+            dst = clip  # the original stays as .img for sharper 2K/4K renders
         st["clips"].append(dst.name)
         st.setdefault("meta", {})[dst.name] = {"kind": "photo" if is_photo else "video"}
     save(d, st)
@@ -324,17 +323,27 @@ def library(pid: str):
     items = []
     for name in st["clips"]:
         m = meta.get(name) or {}
-        if "duration" not in m:
+        if "duration" not in m or "w" not in m:
             try:
-                info = pipeline.probe(d / "uploads" / name)
+                f = d / "uploads" / name
+                info = pipeline.probe(f)
                 m["duration"] = round(info["duration"], 2)
+                m["w"], m["h"] = info["width"], info["height"]
+                raw = f.with_suffix(".img")
+                if raw.exists():  # a photo's original is sharper than its 1080p clip
+                    try:
+                        ri = pipeline.probe(raw)
+                        m["w"], m["h"] = ri["width"] or m["w"], ri["height"] or m["h"]
+                    except Exception:
+                        pass
                 if "kind" not in m:  # photos imported before kinds were recorded: 3 s silent zoom clips
                     photo = "_gphotos_" in name and not info["has_audio"] and abs(info["duration"] - 3) < 0.05
                     m["kind"] = "photo" if photo else "video"
             except Exception:
                 m["duration"] = 0
             meta[name], changed = m, True
-        items.append({"name": name, "kind": m.get("kind", "video"), "duration": m["duration"]})
+        items.append({"name": name, "kind": m.get("kind", "video"), "duration": m["duration"],
+                      "width": pipeline.source_width(m.get("w"), m.get("h"))})
     if changed:
         save(d, st)
     return {"items": items}
@@ -411,6 +420,20 @@ def _log(d: Path, st: dict, msg: str) -> None:
     save(d, st)
 
 
+def _render_width(d: Path, st: dict, s, names: list[str]) -> int:
+    """Picks the output size and says in the log when sources will be stretched up to it."""
+    library(d.name)  # records each clip's resolution
+    meta = load(d).get("meta", {})
+    st["meta"] = meta
+    widths = [pipeline.source_width(meta.get(n, {}).get("w"), meta.get(n, {}).get("h")) for n in names]
+    width = pipeline.resolve_width(s.quality, widths)
+    w, h = pipeline.size(width)
+    low = sum(1 for x in widths if x < width * 0.9)
+    _log(d, st, f"Rendering at {pipeline.QUALITIES[str(width)]} ({w}x{h})"
+                + (f"; {low} of {len(widths)} items are lower-res and get upscaled (a bit softer)" if low else ""))
+    return width
+
+
 def _job(d: Path, body: RunBody) -> None:
     st = load(d)
     try:
@@ -433,8 +456,22 @@ def _job(d: Path, body: RunBody) -> None:
             use = [c for c in st["clips"] if c not in skip]
             if not use:
                 raise RuntimeError("Tick at least one clip or photo in the library")
-            photos = {d / "uploads" / c for c in use if meta.get(c, {}).get("kind") == "photo"}
-            info = montage.make_montage([d / "uploads" / c for c in use], [d / "music" / n for n in playlist],
+            width = _render_width(d, st, s, use)
+            ms = replace(ms, width=width)
+            paths, photos = [], set()
+            for c in use:
+                p = d / "uploads" / c
+                if meta.get(c, {}).get("kind") == "photo":
+                    raw = p.with_suffix(".img")
+                    if width > 1080 and raw.exists():  # rebuild the zoom clip from the original at this size
+                        hi = work / f"photos_{width}" / c
+                        if not hi.exists():
+                            hi.parent.mkdir(parents=True, exist_ok=True)
+                            photo_to_clip(raw, hi, width)
+                        p = hi
+                    photos.add(p)
+                paths.append(p)
+            info = montage.make_montage(paths, [d / "music" / n for n in playlist],
                                         master, work, ms, photos=photos, log=lambda m: _log(d, st, m))
             st["timeline"] = info["timeline"]
             st["summary"] = [{"source": "00_montage", "original": info["seconds"], "kept": info["seconds"],
@@ -450,10 +487,11 @@ def _job(d: Path, body: RunBody) -> None:
             if not st["clips"]:
                 raise RuntimeError("Upload at least one clip first")
             parts, summary = [], []
+            width = _render_width(d, st, s, st["clips"])
             for i, name in enumerate(st["clips"]):
                 _log(d, st, f"Cutting silence and reframing {name}")
                 part = work / f"part_{i:02d}.mp4"
-                summary.append(pipeline.cut_and_reframe(d / "uploads" / name, part, s))
+                summary.append(pipeline.cut_and_reframe(d / "uploads" / name, part, s, width))
                 parts.append(part)
             st["summary"] = summary
             _log(d, st, "Joining clips")

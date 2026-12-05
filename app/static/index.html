@@ -150,6 +150,9 @@
   main > section, .center, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
   main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
   .logs { padding:10px 14px; }
+  .qrow { display:flex; gap:6px; } .qrow select { flex:1; min-width:0; }
+  .qnote { font-size:12px; color:var(--muted); margin-top:4px; min-height:0; }
+  .qnote.warn { color:#f0b45a; }
   .summary { font-size:12px; color:var(--muted); width:100%; margin-bottom:6px; }
   .logs { display:flex; flex-direction:column; }
   .logs .status { flex:none; }
@@ -234,6 +237,22 @@
     <label>Whisper model</label>
     <select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select>
     </div>
+    <label>Video quality</label>
+    <div class="qrow">
+      <select id="quality" title="Size of the finished video (always vertical 9:16)">
+        <option value="auto">Auto (match my photos/videos)</option>
+        <option value="720">720p · smallest files</option>
+        <option value="1080">1080p · standard for Reels/TikTok</option>
+        <option value="1440">1440p (2K)</option>
+        <option value="2160">4K · biggest files, slowest</option>
+      </select>
+      <select id="bitrate" title="How much detail is kept when compressing">
+        <option value="small">Smaller file</option>
+        <option value="standard">Standard detail</option>
+        <option value="high">High detail</option>
+      </select>
+    </div>
+    <div class="qnote" id="qnote"></div>
     <label>Export for</label>
     <div id="plats"></div>
     <label>Notes for the caption writer</label>
@@ -343,6 +362,7 @@ function settings() {
   for (const k of Object.keys(FIELDS)) s[k] = parseFloat($(k).value);
   s.captions = $("captions").checked; s.whisper_model = $("whisper_model").value;
   s.platforms = [...document.querySelectorAll("#plats input:checked")].map(i => i.value);
+  s.quality = $("quality").value; s.bitrate = $("bitrate").value;
   return s;
 }
 
@@ -356,6 +376,7 @@ function render(full) {
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
     }
     $("captions").checked = P.settings.captions; $("whisper_model").value = P.settings.whisper_model;
+    $("quality").value = P.settings.quality || "1080"; $("bitrate").value = P.settings.bitrate || "standard";
     $("plats").innerHTML = Object.entries(PLATS).map(([k, p]) =>
       `<div class="chk"><input type="checkbox" value="${k}" ${P.settings.platforms.includes(k) ? "checked" : ""}> ${p.label} <small style="color:var(--muted)">${p.max_seconds ? (p.max_seconds >= 60 ? `≤ ${p.max_seconds / 60 % 1 ? (p.max_seconds / 60).toFixed(1) : p.max_seconds / 60} min` : `≤ ${p.max_seconds}s`) : "no time limit"}</small></div>`).join("");
     $("notes").value = P.notes || "";
@@ -422,12 +443,29 @@ async function loadLibrary() {
   try { for (const it of (await api(`/api/projects/${P.id}/library`)).items) LIB[it.name] = it; } catch {}
   renderLibrary();
 }
+// Tells the user, before rendering, how many picked items are smaller than the chosen quality.
+const QNAME = { 720: "720p", 1080: "1080p", 1440: "1440p", 2160: "4K" };
+function qualityNote() {
+  const skip = new Set(P.skip || []);
+  const ws = P.clips.filter(c => !skip.has(c) && LIB[c]?.width).map(c => LIB[c].width);
+  const q = $("quality").value, n = $("qnote");
+  if (!ws.length) { n.textContent = ""; n.className = "qnote"; return; }
+  const med = [...ws].sort((a, b) => a - b)[Math.floor(ws.length / 2)];
+  const target = q === "auto" ? (Object.keys(QNAME).map(Number).filter(x => x <= med).pop() || 720) : +q;
+  const low = ws.filter(w => w < target * 0.9).length;
+  if (q === "auto") { n.className = "qnote"; n.textContent = `Auto will render at ${QNAME[target]} (most of your picked items fit it).`; }
+  else if (low) {
+    n.className = "qnote warn";
+    n.textContent = `${low} of ${ws.length} picked items are smaller than ${QNAME[target]}. They'll be upscaled, so they'll look a little soft. The file is still ${QNAME[target]}.`;
+  } else { n.className = "qnote"; n.textContent = `All picked items are sharp at ${QNAME[target]}.`; }
+}
 function renderLibrary() {
   if (P.clips.join("|") !== libKey) loadLibrary();
   const photos = P.clips.filter(c => LIB[c]?.kind === "photo").length, vids = P.clips.length - photos;
   const skip = new Set(P.skip || []), used = P.clips.filter(c => !skip.has(c)).length;
   $("libCount").textContent = P.clips.length ? `Library · ${vids} video${vids === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"} · ${used} selected` : "Library";
   $("rmPhotos").style.display = photos ? "" : "none";
+  qualityNote();
   $("clips").innerHTML = P.clips.map((c, i) => {
     const it = LIB[c] || {}, e = esc(c);
     return `<div class="tile ${playing === c ? "playing" : ""} ${skip.has(c) ? "off" : "on"}" draggable="true" data-i="${i}" title="${e.slice(3)}" onclick="preview('uploads', this.dataset.name)" data-name="${e}">
@@ -878,6 +916,7 @@ function dropMenu(btn, menu) {
 }
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
+$("quality").addEventListener("change", qualityNote);
 init();
 </script>
 <div id="toasts"></div>

@@ -9,6 +9,38 @@ from pathlib import Path
 
 W, H, FPS = 1080, 1920, 30
 
+# Output sizes (all 9:16, named by width like phones do: 1080 = "1080p" vertical).
+QUALITIES = {"720": "720p", "1080": "1080p", "1440": "1440p (2K)", "2160": "4K"}
+BITRATE_LEVELS = {"small": 0.6, "standard": 1.0, "high": 1.6}
+_RES_FACTOR = {720: 0.5, 1080: 1.0, 1440: 1.7, 2160: 3.5}
+
+
+def size(width: int) -> tuple[int, int]:
+    return width, width * 16 // 9
+
+
+def source_width(w: int | None, h: int | None) -> int:
+    """How wide a 9:16 crop of this source can be before it has to be upscaled."""
+    if not w or not h:
+        return W
+    return int(min(w, h * 9 / 16))
+
+
+def resolve_width(quality: str, src_widths: list[int]) -> int:
+    """"auto" picks the biggest size most of the picked sources can fill without upscaling."""
+    if quality in QUALITIES:
+        return int(quality)
+    if not src_widths:
+        return W
+    med = sorted(src_widths)[len(src_widths) // 2]
+    fits = [int(q) for q in QUALITIES if int(q) <= med]
+    return max(fits) if fits else 720
+
+
+def bitrate(platform: str, width: int, level: str) -> str:
+    base = float(PLATFORMS[platform]["video_bitrate"].rstrip("M"))
+    return f"{base * _RES_FACTOR.get(width, width / 1080) * BITRATE_LEVELS.get(level, 1.0):.1f}M"
+
 # Per-platform export presets. Max durations are conservative defaults; edit to taste.
 PLATFORMS = {
     "tiktok": {"label": "TikTok", "max_seconds": 600, "video_bitrate": "8M"},
@@ -31,6 +63,8 @@ class EditSettings:
     whisper_model: str = "small"
     loudness_lufs: float = -14.0
     platforms: list[str] = field(default_factory=lambda: list(PLATFORMS))
+    quality: str = "1080"          # "auto", "720", "1080", "1440", "2160"
+    bitrate: str = "standard"      # "small", "standard", "high"
 
 
 def run(cmd: list[str]) -> str:
@@ -78,15 +112,16 @@ def speech_segments(path: Path, dur: float, s: EditSettings) -> list[tuple[float
     return keep or [(start, end)]
 
 
-def cut_and_reframe(src: Path, dst: Path, s: EditSettings) -> dict:
+def cut_and_reframe(src: Path, dst: Path, s: EditSettings, width: int = W) -> dict:
     info = probe(src)
     segs = speech_segments(src, info["duration"], s) if info["has_audio"] else \
         [(s.trim_start, info["duration"] - s.trim_end)]
     sel = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in segs)
-    # Crop to 9:16 (crop_x pans the window), then scale to 1080x1920.
+    # Crop to 9:16 (crop_x pans the window), then scale to the chosen size.
+    w, h = size(width)
     vf = (f"select='{sel}',setpts=N/FRAME_RATE/TB,"
           f"crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-min(iw,ih*9/16))*{s.crop_x}':'(ih-min(ih,iw*16/9))/2',"
-          f"scale={W}:{H},setsar=1,fps={FPS}")
+          f"scale={w}:{h}:flags=lanczos,setsar=1,fps={FPS}")
     cmd = ["ffmpeg", "-y", "-hide_banner", "-i", str(src)]
     if info["has_audio"]:
         cmd += ["-vf", vf, "-af", f"aselect='{sel}',asetpts=N/SR/TB,aresample=48000"]
@@ -150,8 +185,11 @@ def export(master: Path, srt: Path | None, dst: Path, platform: str, s: EditSett
         esc = str(srt.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
         vf = f"subtitles='{esc}':force_style='{CAPTION_STYLE}'"
     cap = ["-t", str(p["max_seconds"])] if p["max_seconds"] else []
+    width = int(probe(master)["width"] or W)
+    br = bitrate(platform, width, s.bitrate)
+    buf = f"{float(br[:-1]) * 2:.1f}M"
     run(["ffmpeg", "-y", "-hide_banner", "-i", str(master), *cap,
          "-vf", vf, "-af", f"loudnorm=I={s.loudness_lufs}:TP=-1.5:LRA=11",
-         "-c:v", "libx264", "-preset", "medium", "-b:v", p["video_bitrate"], "-maxrate", p["video_bitrate"],
-         "-bufsize", "12M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+         "-c:v", "libx264", "-preset", "medium", "-b:v", br, "-maxrate", br,
+         "-bufsize", buf, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
          "-movflags", "+faststart", str(dst)])
