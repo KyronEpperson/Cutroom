@@ -13,14 +13,18 @@
   header h1 span { color:var(--accent); }
   header .pid { color:var(--muted); font-size:12px; margin-left:auto; }
   html, body { overflow-x:hidden; }
-  /* Editor layout on wide screens: panels scroll on their own, the timeline stays docked at the bottom. */
+  /* Wide screens: the page stays put; side panels scroll on their own; the middle stacks preview, timeline, log. */
+  .center { display:flex; flex-direction:column; gap:12px; min-width:0; }
   @media (min-width: 1101px) {
     body { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
     header { flex:none; }
     main { flex:1; min-height:0; }
     main > section { overflow-y:auto; }
-    .tlpanel { flex:none; }
-    .stage video { max-height:calc(100% - 140px); width:auto; max-width:100%; }
+    .center { min-height:0; }
+    .center .stage { flex:1; min-height:200px; overflow:hidden; }
+    .center .stage video { flex:1; min-height:0; height:0; width:auto; max-width:100%; }
+    .center .tlpanel, .center .logs { flex:none; }
+    .logs .status { max-height:none; height:90px; }
   }
   main > section { min-width:0; }
   main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 360px; gap:16px; padding:16px 20px; }
@@ -72,7 +76,7 @@
   .song.on .use { color:var(--accent); font-weight:600; }
   .song .x { padding:0 7px; flex:none; }
   .saves { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; width:100%; justify-content:center; }
-  .tlpanel { position:relative; margin:0 20px 16px; padding-top:16px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding-left:14px; padding-right:14px; padding-bottom:10px; --vh:46px; --fh:20px; --ah:34px; }
+  .tlpanel { position:relative; margin:0; padding-top:16px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding-left:14px; padding-right:14px; padding-bottom:10px; --vh:46px; --fh:20px; --ah:34px; }
   .tlgrip { position:absolute; top:0; left:0; right:0; height:14px; cursor:ns-resize; touch-action:none; }
   .tlgrip::after { content:""; position:absolute; left:50%; top:5px; width:44px; height:4px; margin-left:-22px; border-radius:2px; background:var(--line); }
   .tlgrip:hover::after, .tlpanel.drag .tlgrip::after { background:var(--accent); }
@@ -138,7 +142,11 @@
   .tabs { display:flex; gap:6px; }
   .tabs button.on { background:var(--accent); color:#fff; }
   .status { font-size:12px; color:var(--muted); white-space:pre-wrap; max-height:140px; overflow:auto; width:100%; background:#0f1115; border-radius:6px; padding:8px; }
-  .summary { font-size:12px; color:var(--muted); width:100%; }
+  .logs h2 { margin-bottom:6px; }
+  .logs { padding:10px 14px; }
+  .summary { font-size:12px; color:var(--muted); width:100%; margin-bottom:6px; }
+  .logs { display:flex; flex-direction:column; }
+  .logs .status { flex:none; }
   .cap h3 { font-size:13px; margin:14px 0 6px; display:flex; justify-content:space-between; }
   .cap h3 small { color:var(--muted); font-weight:400; }
   .over { color:var(--accent) !important; }
@@ -223,14 +231,34 @@
     <div class="row" style="margin-top:12px"><button class="primary" id="go">Auto-edit</button></div>
   </section>
 
-  <!-- Center: preview -->
+  <!-- Center: preview, timeline, log -->
+  <div class="center">
   <section class="stage">
     <h2 style="align-self:flex-start">3 · Preview</h2>
     <div class="tabs" id="tabs"></div>
     <video id="player" controls playsinline></video>
+  </section>
+  <section class="tlpanel" id="tlPanel" hidden>
+    <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
+    <div class="tl" id="tl">
+      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
+      <div class="tlscroll" id="tlScroll">
+        <div class="tlinner" id="tlInner">
+          <div class="tlruler" id="tlRuler"></div>
+          <div class="tltrack"><span class="tlname">Video</span><div class="tllane" id="tlVideo"></div></div>
+          <div class="tltrack fx"><span class="tlname">Trans.</span><div class="tllane" id="tlFx"></div></div>
+          <div class="tltrack aud"><span class="tlname">Music</span><div class="tllane" id="tlAudio"></div></div>
+          <div class="tlhead2" id="tlPlay"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="logs">
+    <h2>Log</h2>
     <div class="summary" id="summary"></div>
     <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
   </section>
+  </div>
 
   <!-- Right: captions + export -->
   <section class="cap">
@@ -248,21 +276,7 @@
     <div class="err" id="capErr"></div>
   </section>
 </main>
-  <section class="tlpanel" id="tlPanel" hidden>
-    <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
-    <div class="tl" id="tl">
-      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
-      <div class="tlscroll" id="tlScroll">
-        <div class="tlinner" id="tlInner">
-          <div class="tlruler" id="tlRuler"></div>
-          <div class="tltrack"><span class="tlname">Video</span><div class="tllane" id="tlVideo"></div></div>
-          <div class="tltrack fx"><span class="tlname">Trans.</span><div class="tllane" id="tlFx"></div></div>
-          <div class="tltrack aud"><span class="tlname">Music</span><div class="tllane" id="tlAudio"></div></div>
-          <div class="tlhead2" id="tlPlay"></div>
-        </div>
-      </div>
-    </div>
-  </section>
+
 <script>
 const $ = id => document.getElementById(id);
 const LIMITS = { tiktok: 2200, instagram: 2200, x: 280, youtube: 5000 };
