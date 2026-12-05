@@ -84,13 +84,14 @@
   .tlhead { display:flex; justify-content:space-between; align-items:center; color:var(--muted); margin-bottom:6px; }
   .tlhead input { width:110px; vertical-align:middle; }
   .tlscroll { overflow-x:auto; overflow-y:hidden; position:relative; }
-  .tlinner { position:relative; padding-left:52px; min-width:100%; }
+  .tlinner { position:relative; padding-left:20px; min-width:100%; }
   .tlruler { position:relative; height:16px; color:var(--muted); cursor:pointer; }
   .tlruler span { position:absolute; top:0; border-left:1px solid var(--line); padding-left:3px; font-size:10px; height:14px; }
   .tltrack { position:relative; height:var(--vh); margin-top:4px; }
   .tltrack.fx { height:var(--fh); }
   .tltrack.aud { height:var(--ah); }
-  .tlname { position:absolute; left:-52px; width:48px; top:50%; transform:translate(var(--sx, 0px), -50%); z-index:3; background:#0f1115; padding:4px 0; color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.5px; }
+  .tlname { position:absolute; left:-20px; width:16px; top:0; bottom:0; display:flex; align-items:center; justify-content:center; transform:translateX(var(--sx, 0px)); z-index:3; background:#0f1115; color:var(--muted); font-size:8px; text-transform:uppercase; letter-spacing:.4px; line-height:1; overflow:hidden; }
+  .tlname span { writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; }
   .tllane { position:relative; height:100%; cursor:pointer; }
   .tlshot { position:absolute; top:0; height:100%; border-radius:3px; overflow:hidden; background:#262a31 center/cover no-repeat; box-shadow:inset 0 0 0 1px rgba(0,0,0,.6); }
   .tlshot.photo::after { content:"📷"; position:absolute; left:2px; bottom:1px; font-size:9px; }
@@ -290,9 +291,9 @@
       <div class="tlscroll" id="tlScroll">
         <div class="tlinner" id="tlInner">
           <div class="tlruler" id="tlRuler"></div>
-          <div class="tltrack"><span class="tlname">Video</span><div class="tllane" id="tlVideo"></div></div>
-          <div class="tltrack fx"><span class="tlname">Trans.</span><div class="tllane" id="tlFx"></div></div>
-          <div class="tltrack aud"><span class="tlname">Music</span><div class="tllane" id="tlAudio"></div></div>
+          <div class="tltrack"><span class="tlname"><span>Video</span></span><div class="tllane" id="tlVideo"></div></div>
+          <div class="tltrack fx"><span class="tlname"><span>Trans.</span></span><div class="tllane" id="tlFx"></div></div>
+          <div class="tltrack aud"><span class="tlname"><span>Music</span></span><div class="tllane" id="tlAudio"></div></div>
           <div class="tlhead2" id="tlPlay"></div>
         </div>
       </div>
@@ -587,13 +588,13 @@ let curShot = -1;
 function movePlayhead() {
   const T = P?.timeline; if (!T || $("tlPanel").hidden) return;
   const t = $("player").currentTime || 0, pps = +$("tlZoom").value;
-  $("tlPlay").style.left = 52 + t * pps + "px";
+  $("tlPlay").style.left = 20 + t * pps + "px";
   const i = T.shots.findIndex(s => t >= s.at && t < s.at + s.length);
   if (i !== curShot) {
     document.querySelector(".tlshot.cur")?.classList.remove("cur");
     document.querySelector(`.tlshot[data-i="${i}"]`)?.classList.add("cur"); curShot = i;
   }
-  const sc = $("tlScroll"), px = t * pps + 52;
+  const sc = $("tlScroll"), px = t * pps + 20;
   if (!$("player").paused && (px < sc.scrollLeft + 40 || px > sc.scrollLeft + sc.clientWidth - 40)) sc.scrollLeft = px - 80;
 }
 $("player").addEventListener("timeupdate", movePlayhead);
@@ -602,14 +603,15 @@ $("player").addEventListener("seeked", movePlayhead);
 $("tlScroll").addEventListener("scroll", () => $("tlInner").style.setProperty("--sx", $("tlScroll").scrollLeft + "px"));
 // Panel height: drag the grip; tracks grow with it (video most, music next). Remembered per browser.
 function setTlHeight(h) {
-  h = Math.max(130, Math.min(window.innerHeight * 0.6, h));
-  const tracks = h - 74, v = Math.round(tracks * 0.55), f = Math.max(18, Math.round(tracks * 0.12)), a = tracks - v - f;
+  h = Math.max(190, Math.min(window.innerHeight * 0.6, h));
+  // the vertical track labels need ~32px, so the short tracks never get smaller than that
+  const tracks = h - 74, f = Math.max(32, Math.round(tracks * 0.14)), a = Math.max(38, Math.round(tracks * 0.33)), v = tracks - f - a;
   const pnl = $("tlPanel"); pnl.style.height = h + "px"; pnl.style.setProperty("--vh", v + "px"); pnl.style.setProperty("--fh", f + "px"); pnl.style.setProperty("--ah", a + "px");
   try { localStorage.setItem("cutroom_tlh", h); } catch {}
   tlKey = ""; if (P?.timeline) renderTimeline();
 }
 (() => {
-  let saved = 170; try { saved = +localStorage.getItem("cutroom_tlh") || 170; } catch {}
+  let saved = 200; try { saved = +localStorage.getItem("cutroom_tlh") || 200; } catch {}
   setTlHeight(saved);
   let y0 = 0, h0 = 0;
   const move = e => setTlHeight(h0 - (e.clientY - y0));  // drag the top edge up to grow
@@ -623,10 +625,10 @@ function setTlHeight(h) {
 function setZoom(pps, anchorPx) {
   const sc = $("tlScroll"), old = +$("tlZoom").value;
   pps = Math.max(2, Math.min(200, pps));
-  if (anchorPx == null) anchorPx = Math.max(0, Math.min(sc.clientWidth, (($("player").currentTime || 0) * old + 52) - sc.scrollLeft));
-  const t = (sc.scrollLeft + anchorPx - 52) / old;
+  if (anchorPx == null) anchorPx = Math.max(0, Math.min(sc.clientWidth, (($("player").currentTime || 0) * old + 20) - sc.scrollLeft));
+  const t = (sc.scrollLeft + anchorPx - 20) / old;
   $("tlZoom").value = pps; tlKey = ""; renderTimeline();
-  sc.scrollLeft = t * pps + 52 - anchorPx;
+  sc.scrollLeft = t * pps + 20 - anchorPx;
 }
 $("tlZoom").oninput = () => setZoom(+$("tlZoom").value);
 $("tlIn").onclick = () => setZoom(+$("tlZoom").value * 1.5);
@@ -643,7 +645,7 @@ $("tlScroll").addEventListener("wheel", e => {
   }
 }, { passive: false });
 $("tlInner").addEventListener("click", e => {
-  const r = $("tlInner").getBoundingClientRect(), t = (e.clientX - r.left - 52) / +$("tlZoom").value;
+  const r = $("tlInner").getBoundingClientRect(), t = (e.clientX - r.left - 20) / +$("tlZoom").value;
   if (t < 0) return;
   const v = $("player"), seek = () => { v.currentTime = Math.min(t, (P.timeline?.duration || t) - 0.05); movePlayhead(); };
   if (!current || playing) {  // nothing (or a library clip) is loaded: load the finished video first
