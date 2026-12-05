@@ -361,6 +361,10 @@ async function init() {
   localStorage.setItem("cutroom_pid", P.id);
   render(true);
   if (P.status === "running") startPoll();
+  else {  // show the last finished video right away instead of an empty preview
+    const ex = Object.keys(P.exports || {}), k = ex.includes("full") ? "full" : ex[0];
+    if (k) { current = k; $("player").src = fileUrl("exports", P.exports[k]); render(false); }
+  }
 }
 
 function settings() {
@@ -446,7 +450,10 @@ async function loadLibrary() {
   const key = P.clips.join("|");
   if (key === libKey) return;
   libKey = key;
-  try { for (const it of (await api(`/api/projects/${P.id}/library`)).items) LIB[it.name] = it; } catch {}
+  for (let i = 0; i < 5; i++) {  // retry if Cutroom is still starting up, so kinds aren't guessed wrong
+    try { for (const it of (await api(`/api/projects/${P.id}/library`)).items) LIB[it.name] = it; break; }
+    catch { await new Promise(r => setTimeout(r, 1500)); }
+  }
   renderLibrary();
 }
 // Tells the user, before rendering, how many picked items are smaller than the chosen quality.

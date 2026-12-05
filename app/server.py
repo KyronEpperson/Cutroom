@@ -724,4 +724,13 @@ def platforms():
     return pipeline.PLATFORMS
 
 
+@app.middleware("http")
+async def _fresh_page(request, call_next):
+    """The page itself is never cached, so an update shows up on a normal refresh."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")
