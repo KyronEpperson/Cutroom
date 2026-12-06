@@ -23,8 +23,9 @@
     .center { min-height:0; }
     .center .stage { flex:1; min-height:200px; overflow:hidden; }
     .center .stage video { flex:1; min-height:0; height:0; width:auto; max-width:100%; }
-    .center .tlpanel, .center .logs { flex:none; }
-    .logs .status { max-height:none; height:54px; }
+    .center .tlpanel { flex:none; }
+    .center .setup { flex:none; max-height:34vh; overflow-y:auto; }
+    .lib { max-height:none; }
   }
   main > section { min-width:0; }
   main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 360px; gap:16px; padding:16px 20px; }
@@ -158,8 +159,8 @@
   .loghead .summary { margin:0; width:auto; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   /* Scroll without a visible scroll bar: panels, library, log, preview column */
   .logs .status { -webkit-mask-image:linear-gradient(transparent, #000 14px); mask-image:linear-gradient(transparent, #000 14px); }
-  main > section, .center, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
-  main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
+  main > section, .center, .center > section, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
+  main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .center > section::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
   /* Every other scroll bar (timeline, menus, text boxes): thin and dark, brighter on hover, like an editor's */
   * { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent; }
   ::-webkit-scrollbar { width:6px; height:6px; }
@@ -167,7 +168,15 @@
   ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.14); border-radius:3px; }
   ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,.3); }
   ::-webkit-scrollbar-button { display:none; }
-  .logs { padding:10px 14px; }
+  .logs { margin-top:18px; padding-top:12px; border-top:1px solid var(--line); }
+  .logs .status { height:120px; max-height:none; }
+  .setup { display:grid; grid-template-columns:minmax(220px, 1fr) minmax(0, 2fr); gap:20px; align-items:start; }
+  .autoset #montageOpts, .autoset #talkOpts, .autoset .expgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); column-gap:16px; align-items:start; }
+  .autoset .fld, .autoset .row, .autoset .chk { min-width:0; }
+  .autoset .expgrid { margin-top:4px; }
+  .gorow { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:6px; }
+  .gorow .tabs { display:flex; gap:6px; } .gorow .tabs button.on { background:var(--accent); color:#fff; }
+  @media (max-width: 1100px) { .setup { grid-template-columns:1fr; } }
   .qrow { display:flex; gap:6px; } .qrow select { flex:1; min-width:0; }
   .qnote { font-size:12px; color:var(--muted); margin-top:4px; min-height:0; }
   .qnote.warn { color:#f0b45a; }
@@ -210,62 +219,48 @@
     <div class="lib" id="clips"></div>
     <div class="libhint" id="libHint">Drop photos and videos onto the library or the preview to add them.</div>
 
-    <h2 style="margin-top:16px">Music</h2>
+  </section>
+
+  <!-- Center: preview, timeline, log -->
+  <div class="center">
+  <section class="setup">
+    <div class="setcol">
+    <h2>Music</h2>
     <div class="drop" id="songDrop">Drop a song here or click to pick<br><small id="songName">mp3 · wav · m4a · or a video's sound</small></div>
     <input type="file" id="songFile" multiple accept="audio/*,video/*" hidden>
     <div class="songs" id="songs"></div>
     <audio id="songPlayer" hidden></audio>
 
-    <h2 style="margin-top:18px">2 · Auto-edit</h2>
-    <div class="tabs" id="styleTabs" style="margin-bottom:6px">
-      <button data-style="talking">Talking edit</button><button data-style="montage">Beat montage</button>
+    </div>
+    <div class="setcol autoset">
+    <h2>2 · Auto-edit</h2>
+    <div class="gorow">
+      <div class="tabs" id="styleTabs"><button data-style="talking">Talking edit</button><button data-style="montage">Beat montage</button></div>
+      <button class="primary" id="go">Auto-edit</button>
     </div>
     <div id="montageOpts">
-      <label>Start the song at <output id="o_music_start"></output></label>
-      <input type="range" id="music_start" min="0" max="180" step="0.5">
-      <label>Montage length <output id="o_target_seconds"></output></label>
-      <div class="chk" style="margin-bottom:4px"><input type="checkbox" id="fullLen"> Full length (every picked song, start to end)</div>
-      <input type="range" id="target_seconds" min="5" max="180" step="1">
-      <label>Cut on</label>
-      <select id="sync" title="What the cuts land on">
-        <option value="dynamic">Dynamic (mix it up)</option>
-        <option value="beat">Steady beat (every count)</option>
-        <option value="kick">Bass and kick drum</option>
-        <option value="snare">Claps and snares</option>
-        <option value="hats">Hi-hats and cymbals</option>
-        <option value="vocal">Vocals (rhythm of the lyrics)</option>
-      </select>
-      <div class="qnote" id="syncNote"></div>
-      <label>Cut speed</label>
-      <select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select>
-      <label>Transition every <output id="o_transition_every"></output></label>
-      <input type="range" id="transition_every" min="0" max="8" step="1">
-      <label>Shot order</label>
-      <select id="order"><option value="random">Random</option><option value="custom">My order (exactly as in the library)</option><option value="beatfit">My order, with small beat-fit tweaks</option></select>
-      <label>Look</label>
-      <select id="grade"><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select>
+      <div class="fld"><label>Start the song at <output id="o_music_start"></output></label><input type="range" id="music_start" min="0" max="180" step="0.5"></div>
+      <div class="fld"><label>Montage length <output id="o_target_seconds"></output></label><div class="chk" style="margin-bottom:4px"><input type="checkbox" id="fullLen"> Full length (every picked song, start to end)</div><input type="range" id="target_seconds" min="5" max="180" step="1"></div>
+      <div class="fld"><label>Cut on</label><select id="sync" title="What the cuts land on"><option value="dynamic">Dynamic (mix it up)</option><option value="beat">Steady beat (every count)</option><option value="kick">Bass and kick drum</option><option value="snare">Claps and snares</option><option value="hats">Hi-hats and cymbals</option><option value="vocal">Vocals (rhythm of the lyrics)</option></select><div class="qnote" id="syncNote"></div></div>
+      <div class="fld"><label>Cut speed</label><select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select></div>
+      <div class="fld"><label>Transition every <output id="o_transition_every"></output></label><input type="range" id="transition_every" min="0" max="8" step="1"></div>
+      <div class="fld"><label>Shot order</label><select id="order"><option value="random">Random</option><option value="custom">My order (exactly as in the library)</option><option value="beatfit">My order, with small beat-fit tweaks</option></select></div>
+      <div class="fld"><label>Look</label><select id="grade"><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select></div>
       <div class="row" style="margin-top:6px"><button class="mini" id="shuffle">Shuffle shots</button></div>
     </div>
     <div id="talkOpts">
-    <label>Silence threshold <output id="o_silence_db"></output></label>
-    <input type="range" id="silence_db" min="-60" max="-20" step="1">
-    <label>Cut pauses longer than <output id="o_min_silence"></output></label>
-    <input type="range" id="min_silence" min="0.2" max="2" step="0.05">
-    <label>Breathing room <output id="o_pad"></output></label>
-    <input type="range" id="pad" min="0" max="0.4" step="0.02">
-    <label>9:16 framing (left ↔ right) <output id="o_crop_x"></output></label>
-    <input type="range" id="crop_x" min="0" max="1" step="0.05">
-    <label>Trim start of each clip <output id="o_trim_start"></output></label>
-    <input type="range" id="trim_start" min="0" max="5" step="0.1">
-    <label>Trim end of each clip <output id="o_trim_end"></output></label>
-    <input type="range" id="trim_end" min="0" max="5" step="0.1">
-    <label>Loudness target <output id="o_loudness_lufs"></output></label>
-    <input type="range" id="loudness_lufs" min="-20" max="-9" step="1">
-    <div class="chk"><input type="checkbox" id="captions"> Burn in captions (Whisper)</div>
-    <label>Whisper model</label>
-    <select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select>
+      <div class="fld"><label>Silence threshold <output id="o_silence_db"></output></label><input type="range" id="silence_db" min="-60" max="-20" step="1"></div>
+      <div class="fld"><label>Cut pauses longer than <output id="o_min_silence"></output></label><input type="range" id="min_silence" min="0.2" max="2" step="0.05"></div>
+      <div class="fld"><label>Breathing room <output id="o_pad"></output></label><input type="range" id="pad" min="0" max="0.4" step="0.02"></div>
+      <div class="fld"><label>9:16 framing (left ↔ right) <output id="o_crop_x"></output></label><input type="range" id="crop_x" min="0" max="1" step="0.05"></div>
+      <div class="fld"><label>Trim start of each clip <output id="o_trim_start"></output></label><input type="range" id="trim_start" min="0" max="5" step="0.1"></div>
+      <div class="fld"><label>Trim end of each clip <output id="o_trim_end"></output></label><input type="range" id="trim_end" min="0" max="5" step="0.1"></div>
+      <div class="fld"><label>Loudness target <output id="o_loudness_lufs"></output></label><input type="range" id="loudness_lufs" min="-20" max="-9" step="1"></div>
+      <div class="chk"><input type="checkbox" id="captions"> Burn in captions (Whisper)</div>
+      <div class="fld"><label>Whisper model</label><select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select></div>
     </div>
-    <label>Video quality</label>
+    <div class="expgrid">
+      <div class="fld"><label>Video quality</label>
     <div class="qrow">
       <select id="quality" title="Size of the finished video (always vertical 9:16)">
         <option value="auto">Auto (match my photos/videos)</option>
@@ -280,19 +275,11 @@
         <option value="high">High detail</option>
       </select>
     </div>
-    <div class="qnote" id="qnote"></div>
-    <label>Export for</label>
-    <div id="plats"></div>
-    <label>Notes for the caption writer</label>
-    <textarea id="notes" rows="2" placeholder="e.g. new drop Friday, link in bio"></textarea>
-    <div class="row" style="margin-top:12px"><button class="primary" id="go">Auto-edit</button></div>
-  </section>
-
-  <!-- Center: preview, timeline, log -->
-  <div class="center">
-  <section class="logs">
-    <div class="loghead"><h2>Log</h2><div class="summary" id="summary"></div></div>
-    <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
+    <div class="qnote" id="qnote"></div></div>
+      <div class="fld"><label>Export for</label><div id="plats"></div></div>
+      <div class="fld"><label>Notes for the caption writer</label><textarea id="notes" rows="2" placeholder="e.g. new drop Friday, link in bio"></textarea></div>
+    </div>
+    </div>
   </section>
   <section class="stage">
     <h2 style="align-self:flex-start">3 · Preview</h2>
@@ -331,6 +318,10 @@
       <button id="saveCaps">Save post captions</button><button id="regen">Rewrite with AI</button>
     </div>
     <div class="err" id="capErr"></div>
+  <div class="logs">
+    <div class="loghead"><h2>Log</h2><div class="summary" id="summary"></div></div>
+    <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
+  </div>
   </section>
 </main>
 
