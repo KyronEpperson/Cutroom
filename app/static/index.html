@@ -124,6 +124,17 @@
   .saved.dirty { color:#ffb36b; }
   .hsp { flex:1; }
   .projmenu { position:fixed; top:52px; right:20px; z-index:40; width:min(380px, calc(100vw - 32px)); max-height:70vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.5); padding:8px; }
+  .icm { position:fixed; inset:0; z-index:60; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; padding:24px; }
+  .icm[hidden] { display:none; }
+  .icbox { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:min(980px, 100%); max-height:100%; display:flex; flex-direction:column; padding:14px; gap:10px; }
+  .ichead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .ichead #icInfo { color:var(--muted); font-size:12px; }
+  .icgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:6px; overflow-y:auto; min-height:0; flex:1; }
+  .ict { position:relative; aspect-ratio:1; border-radius:6px; overflow:hidden; background:#0f1115; cursor:pointer; border:2px solid transparent; }
+  .ict img { width:100%; height:100%; object-fit:cover; display:block; }
+  .ict.on { border-color:var(--accent); } .ict.on::after { content:"✓"; position:absolute; right:5px; bottom:5px; width:20px; height:20px; border-radius:50%; background:var(--accent); color:#fff; font-size:12px; display:flex; align-items:center; justify-content:center; }
+  .ict .vb { position:absolute; left:4px; top:4px; font-size:10px; background:rgba(0,0,0,.6); padding:1px 4px; border-radius:3px; }
+  #icSetup p, #icSetup li { font-size:13px; color:var(--text); } #icSetup ol { padding-left:20px; margin:6px 0; }
+  .icmore { text-align:center; }
   .dlmenu { width:260px; }
   .dlmenu button { display:block; width:100%; text-align:left; margin:2px 0; }
   .dlmenu button.on { background:var(--accent); color:#fff; }
@@ -206,12 +217,30 @@
 <div class="projmenu dlmenu" id="pvMenu" hidden><div class="pmhead">Preview</div><div id="pvList"></div></div>
 <div class="projmenu dlmenu" id="dlMenu" hidden><div class="pmhead">Save to Desktop</div><div id="dlList"></div></div>
 <div class="projmenu" id="projMenu" hidden><div class="pmhead">Your projects</div><div id="projList"></div></div>
+<div class="icm" id="icModal" hidden>
+  <div class="icbox">
+    <div class="ichead"><b>iCloud Photos</b><span id="icInfo"></span><span class="hsp"></span>
+      <button class="mini" id="icAll">Select all</button><button class="mini" id="icNone">Select none</button>
+      <button class="primary" id="icImport" disabled>Add 0</button><button class="mini" id="icClose">Close</button></div>
+    <div id="icSetup" hidden>
+      <p>Cutroom reads the iCloud Photos folder on this PC, so iCloud has to sync your photos here first:</p>
+      <ol><li>Install <b>iCloud for Windows</b> from the Microsoft Store and sign in with your Apple ID.</li>
+        <li>Turn on <b>Photos</b> in iCloud. Your photos appear in <i>Pictures\iCloud Photos</i> as they download.</li>
+        <li>Come back here and click <b>Add from iCloud Photos</b> again.</li></ol>
+      <p>Already synced somewhere else? Paste the folder path:</p>
+      <div class="row"><input id="icPath" placeholder="C:\Users\you\Pictures\iCloud Photos" style="flex:1"><button class="mini" id="icSetPath">Use this folder</button></div>
+      <div class="err" id="icErr"></div>
+    </div>
+    <div class="icgrid" id="icGrid"></div>
+    <div class="icmore"><button class="mini" id="icMore" hidden>Show more</button></div>
+  </div>
+</div>
 <main>
   <!-- Left: clips + auto-edit settings -->
   <section>
     <h2>1 · Photos &amp; videos</h2>
     <input type="file" id="file" multiple accept="video/*,image/*" hidden>
-    <div class="row"><button id="addFiles">Add files</button><button id="gphotos">Add from Google Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
+    <div class="row"><button id="addFiles">Add files</button><button id="gphotos">Add from Google Photos</button><button id="icloudBtn">Add from iCloud Photos</button><button class="mini" id="gdisc" style="display:none">Disconnect</button></div>
     <div id="gmsg" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
     <div class="libhead"><span id="libCount">Library</span><span><button class="mini" id="pickAll">Select all</button> <button class="mini" id="pickNone">Select none</button> <button class="mini" id="rmPhotos" style="display:none">Remove all photos</button> <button class="mini" id="libSize">Expand</button></span></div>
     <div class="prog" id="prog" hidden><div class="ptext"><span id="progLabel"></span><span id="progPct"></span></div><div class="pbar"><div class="pfill" id="progFill"></div></div></div>
@@ -765,6 +794,7 @@ async function run(stage) {
 }
 
 let gImport = null;
+let icImport = null;
 function startPoll() {
   clearInterval(poll);
   poll = setInterval(async () => {
@@ -777,8 +807,16 @@ function startPoll() {
         else { progressDone("Nothing new was added", false); toast(/failed/i.test(P.log.slice(-1)[0] || "") ? P.log.slice(-1)[0] : "Google Photos import finished, but nothing new was added.", "err", 8000); }
         gImport = null; $("gmsg").textContent = "";
       }
+      if (icImport) {
+        const n = P.clips.length - icImport.before; icImport = null;
+        n > 0 ? progressDone(`Finished: ${n} item${n === 1 ? "" : "s"} added from iCloud Photos`) : progressDone("Nothing was added", false);
+      }
       const ex = Object.keys(P.exports), first = ex.includes("full") ? "full" : ex[0]; if (first) preview("exports", P.exports[first], first);
-    } else { if (gImport) importProgress(); render(false); }
+    } else {
+      if (gImport) importProgress();
+      if (icImport && P.import_progress) progress(`Adding from iCloud Photos: ${P.import_progress.done} of ${P.import_progress.total}`, P.import_progress.done / P.import_progress.total);
+      render(false);
+    }
   }, 1500);
 }
 
@@ -961,6 +999,46 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+// ---- iCloud Photos: pick from the folder iCloud for Windows syncs to ----
+let IC = { items: [], shown: 0, sel: new Set() };
+async function openICloud() {
+  $("icModal").hidden = false; $("icGrid").innerHTML = ""; $("icInfo").textContent = "Looking for your iCloud Photos folder…";
+  IC = { items: [], shown: 0, sel: new Set() }; icCount();
+  const st = await api("/api/icloud");
+  $("icSetup").hidden = st.found; $("icErr").textContent = "";
+  if (!st.found) { $("icInfo").textContent = "Not set up on this PC yet"; return; }
+  $("icInfo").textContent = "Loading…";
+  IC.items = (await api("/api/icloud/items")).items;
+  $("icInfo").textContent = `${IC.items.length} photos and videos · ${st.folder}`;
+  if (!IC.items.length) $("icGrid").innerHTML = `<p style="color:var(--muted);font-size:13px">The folder is empty. iCloud may still be downloading your photos.</p>`;
+  icMore();
+}
+function icMore() {
+  const next = IC.items.slice(IC.shown, IC.shown + 120);
+  $("icGrid").insertAdjacentHTML("beforeend", next.map((it, k) => `<div class="ict" data-i="${IC.shown + k}" title="${esc(it.name)}"><img loading="lazy" src="/api/icloud/thumb?rel=${encodeURIComponent(it.rel)}" alt="">${it.kind === "video" ? `<span class="vb">▶ video</span>` : ""}</div>`).join(""));
+  IC.shown += next.length; $("icMore").hidden = IC.shown >= IC.items.length;
+}
+function icCount() { const n = IC.sel.size; $("icImport").disabled = !n; $("icImport").textContent = `Add ${n}`; }
+$("icGrid").onclick = e => { const t = e.target.closest(".ict"); if (!t) return; const i = +t.dataset.i;
+  IC.sel.has(i) ? IC.sel.delete(i) : IC.sel.add(i); t.classList.toggle("on", IC.sel.has(i)); icCount(); };
+$("icMore").onclick = icMore;
+$("icAll").onclick = () => { document.querySelectorAll(".ict").forEach(t => { IC.sel.add(+t.dataset.i); t.classList.add("on"); }); icCount(); };
+$("icNone").onclick = () => { IC.sel.clear(); document.querySelectorAll(".ict.on").forEach(t => t.classList.remove("on")); icCount(); };
+$("icClose").onclick = () => $("icModal").hidden = true;
+$("icModal").onclick = e => { if (e.target === $("icModal")) $("icModal").hidden = true; };
+$("icSetPath").onclick = async () => {
+  try { await api("/api/icloud/folder", json("POST", { folder: $("icPath").value })); openICloud(); }
+  catch (e) { $("icErr").textContent = e.message; }
+};
+$("icloudBtn").onclick = openICloud;
+$("icImport").onclick = async () => {
+  const files = [...IC.sel].sort((a, b) => a - b).map(i => IC.items[i].rel);
+  try {
+    P = await api(`/api/projects/${P.id}/icloud/import`, json("POST", { files }));
+    $("icModal").hidden = true; icImport = { before: P.clips.length, total: files.length };
+    progress(`Adding ${files.length} from iCloud Photos…`, 0); startPoll();
+  } catch (e) { toast("Couldn't add: " + e.message, "err", 8000); }
+};
 $("sync").addEventListener("change", syncNote);
 // Cutroom updates itself when idle: the server restarts for a few seconds, then this page reloads into the new version.
 let hbDown = 0;

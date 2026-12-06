@@ -22,16 +22,18 @@ from pydantic import BaseModel
 
 from . import fx, montage, pipeline, updater
 from .google_photos import GooglePhotos, photo_to_clip
+from .icloud import ICloud, to_readable
 from .captions import suggest_titles, write_captions
 
 MEDIA = Path(os.environ.get("CUTROOM_MEDIA", "media")).resolve()
 MEDIA.mkdir(parents=True, exist_ok=True)
 ALLOWED = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
-IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}  # noqa
 AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"} | ALLOWED
 
 app = FastAPI(title="Cutroom")
 GP = GooglePhotos(MEDIA, int(os.environ.get("PORT", "8790")))
+IC = ICloud(MEDIA)
 _lock = threading.Lock()
 
 
@@ -184,6 +186,104 @@ def get_project(pid: str):
     return st
 
 
+def _photo_clip(raw: Path, clip: Path, ext: str) -> None:
+    """Photo file -> 3 s zoom clip. HEIC (iPhone) photos and sideways-tagged JPEGs are fixed up first."""
+    fixed = to_readable(raw, raw.with_name(raw.stem + ".fixed.jpg"))
+    if fixed != raw:
+        fixed.replace(raw)  # keep the readable, upright version as the original
+    photo_to_clip(raw, clip)
+
+
+@app.get("/api/icloud")
+def icloud_status():
+    r = IC.root()
+    return {"found": bool(r), "folder": str(r) if r else ""}
+
+
+@app.post("/api/icloud/folder")
+def icloud_folder(body: dict):
+    try:
+        return {"found": True, "folder": str(IC.set_folder(str(body.get("folder", ""))))}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/icloud/items")
+def icloud_items():
+    return {"items": IC.items()}
+
+
+@app.get("/api/icloud/thumb")
+def icloud_thumb(rel: str):
+    try:
+        return FileResponse(IC.thumb(rel), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+
+
+class ICloudImport(BaseModel):
+    files: list[str]
+
+
+def _icloud_job(d: Path, files: list[str]) -> None:
+    added, skipped = 0, []
+
+    def update(fn) -> None:  # re-read state each time: the page saves settings while this runs
+        st = load(d); fn(st); save(d, st)
+
+    try:
+        for n, rel in enumerate(files, 1):
+            src = IC.path(rel)
+            ext = src.suffix.lower()
+            is_photo = ext in IMAGES
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", src.stem)[:50]
+            dst = d / "uploads" / f"{next_index(d):02d}_icloud_{safe}{'.img' if is_photo else ext}"
+            shutil.copyfile(src, dst)
+            if is_photo:
+                clip = dst.with_suffix(".mp4")
+                try:
+                    _photo_clip(dst, clip, ext)
+                except Exception:
+                    clip.unlink(missing_ok=True); dst.unlink(missing_ok=True)
+                    skipped.append(src.name)
+                    continue
+                dst = clip
+            added += 1
+
+            def add(st, name=dst.name, photo=is_photo, n=n):
+                st["clips"].append(name)
+                st.setdefault("meta", {})[name] = {"kind": "photo" if photo else "video"}
+                st["import_progress"] = {"done": n, "total": len(files)}
+            update(add)
+        msg = f"Added {added} item{'s' if added != 1 else ''} from iCloud Photos" + (f"; couldn't read {', '.join(skipped[:5])}" if skipped else "")
+    except Exception as e:
+        traceback.print_exc()
+        msg = f"iCloud import stopped: {e}"
+
+    def finish(st):
+        st["status"] = "idle"; st.pop("import_progress", None); st.setdefault("log", []).append(msg)
+    update(finish)
+
+
+@app.post("/api/projects/{pid}/icloud/import")
+def icloud_import(pid: str, body: ICloudImport):
+    d = proj_dir(pid)
+    st = load(d)
+    if st["status"] == "running":
+        raise HTTPException(409, "Wait for the current job to finish")
+    if not body.files:
+        raise HTTPException(400, "Pick at least one photo or video")
+    for rel in body.files:
+        try:
+            IC.path(rel)
+        except FileNotFoundError:
+            raise HTTPException(400, f"Not in the iCloud Photos folder: {rel}")
+    st.update(status="running", import_progress={"done": 0, "total": len(body.files)})
+    save(d, st)
+    threading.Thread(target=_icloud_job, args=(d, body.files), daemon=True).start()
+    return st
+
+
 @app.post("/api/projects/{pid}/clips")
 async def upload(pid: str, files: list[UploadFile]):
     d = proj_dir(pid)
@@ -202,7 +302,7 @@ async def upload(pid: str, files: list[UploadFile]):
         if is_photo:  # photos become 3 s zoom clips, same as Google Photos imports
             clip = dst.with_suffix(".mp4")
             try:
-                await asyncio.to_thread(photo_to_clip, dst, clip)
+                await asyncio.to_thread(_photo_clip, dst, clip, ext)
             except Exception:
                 clip.unlink(missing_ok=True)
                 dst.unlink(missing_ok=True)
