@@ -105,7 +105,13 @@
   .tlcut { position:absolute; top:0; bottom:0; width:1px; background:rgba(255,255,255,.55); z-index:2; pointer-events:none; }
   .tlcut::before { content:""; position:absolute; top:0; left:-3px; border:3.5px solid transparent; border-top:5px solid #fff; }
   .tlcut.fx { background:rgba(180,150,255,.9); }
-  .tlcut.fx::before { border-top-color:#b496ff; }
+  .tlcut.k-kick::before { border-top-color:#ff6b4a; } .tlcut.k-snare::before { border-top-color:#ffd24a; }
+  .tlcut.k-hats::before { border-top-color:#4ad8ff; } .tlcut.k-vocal::before { border-top-color:#ff7ad9; }
+  .tlcut.k-accent::before { border-top-color:#7dff8a; }
+  .tllegend { display:flex; gap:8px; font-size:10px; color:var(--muted); flex-wrap:wrap; }
+  .tllegend .lg::before { content:"▼"; margin-right:3px; color:#fff; }
+  .tllegend .k-kick::before { color:#ff6b4a; } .tllegend .k-snare::before { color:#ffd24a; } .tllegend .k-hats::before { color:#4ad8ff; }
+  .tllegend .k-vocal::before { color:#ff7ad9; } .tllegend .k-accent::before { color:#7dff8a; }
   .tlzoom { display:flex; align-items:center; gap:4px; }
   .tlzoom button { padding:0 7px; line-height:20px; }
   .tlscroll { overscroll-behavior-x:contain; }
@@ -220,6 +226,16 @@
       <label>Montage length <output id="o_target_seconds"></output></label>
       <div class="chk" style="margin-bottom:4px"><input type="checkbox" id="fullLen"> Full length (every picked song, start to end)</div>
       <input type="range" id="target_seconds" min="5" max="180" step="1">
+      <label>Cut on</label>
+      <select id="sync" title="What the cuts land on">
+        <option value="dynamic">Dynamic (mix it up)</option>
+        <option value="beat">Steady beat (every count)</option>
+        <option value="kick">Bass and kick drum</option>
+        <option value="snare">Claps and snares</option>
+        <option value="hats">Hi-hats and cymbals</option>
+        <option value="vocal">Vocals (rhythm of the lyrics)</option>
+      </select>
+      <div class="qnote" id="syncNote"></div>
       <label>Cut speed</label>
       <select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select>
       <label>Transition every <output id="o_transition_every"></output></label>
@@ -287,7 +303,7 @@
   <section class="tlpanel" id="tlPanel" hidden>
     <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
     <div class="tl" id="tl">
-      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
+      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span> <span class="tllegend" id="tlLegend" style="display:inline-flex;margin-left:8px"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
       <div class="tlscroll" id="tlScroll">
         <div class="tlinner" id="tlInner">
           <div class="tlruler" id="tlRuler"></div>
@@ -349,7 +365,7 @@ function syncFull() {
 function montageSettings() {
   const m = {}; for (const k of Object.keys(MFIELDS)) m[k] = parseFloat($(k).value);
   if ($("fullLen").checked) m.target_seconds = 0;
-  m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.order = $("order").value; m.seed = P.montage?.seed ?? 7;
+  m.beats_per_cut = parseInt($("beats_per_cut").value); m.grade = $("grade").value; m.order = $("order").value; m.sync = $("sync").value; m.seed = P.montage?.seed ?? 7;
   return m;
 }
 
@@ -406,7 +422,7 @@ function render(full) {
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
     }
     syncFull();
-    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random";
+    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random"; $("sync").value = M.sync || "dynamic"; syncNote();
     setStyle(P.style || "talking");
     TITLES = (P.titles || []).map(t => ({ ...t })); renderTitles();
     $("srt").value = P.srt || "";
@@ -534,6 +550,13 @@ async function saveDesktop(k, btn) {
   btn.disabled = false; btn.textContent = was;
 }
 // ---- Timeline: what the montage is made of, in video time ----
+const CUTNAME = { beat: "beat", kick: "kick", snare: "clap/snare", hats: "hi-hat", vocal: "vocal", accent: "ad-lib/FX" };
+function syncNote() {
+  const notes = { dynamic: "Switches between kick, claps, hi-hats and vocals as the song changes, and always hits standout ad-libs and effects.",
+    beat: "Cuts on the beat grid, evenly.", kick: "Cuts on bass and kick hits.", snare: "Cuts on claps and snares.",
+    hats: "Cuts on hi-hats and cymbals (fast).", vocal: "Cuts where vocal phrases start." };
+  $("syncNote").textContent = notes[$("sync").value] || "";
+}
 const FXNAME = { hlslice: "Slice ←", hrslice: "Slice →", vuslice: "Slice ↑", vdslice: "Slice ↓", slideleft: "Slide ←", slideup: "Slide ↑",
   smoothleft: "Smooth ←", zoomin: "Zoom in", fadewhite: "Flash", fade: "Fade" };
 let tlKey = "";
@@ -555,9 +578,11 @@ function renderTimeline() {
   const songTitle = n => ((P.songs || []).find(s => s.name === n)?.title) || n.replace(/^\d+_/, "");
   $("tlAudio").innerHTML = T.songs.map(s => `<div class="tlsong" style="left:${x(s.at)};width:${x(s.length)}" title="${esc(songTitle(s.name))}${s.from ? ` (from ${s.from}s)` : ""}"><b>♪ ${esc(songTitle(s.name))}</b></div>`).join("") +
     (pps >= 8 ? T.beats.map(b => `<div class="tlbeat" style="left:${x(b)}"></div>`).join("") : "") +
-    // Cut markers on the music: white = hard cut on the beat, purple = transition.
-    T.shots.slice(1).map(s => { const fx = T.transitions.some(f => Math.abs(f.at - s.at) < 0.05);
-      return `<div class="tlcut ${fx ? "fx" : ""}" style="left:${x(s.at)}"></div>`; }).join("");
+    // Cut markers on the music, colored by what each cut lands on; a purple line means a transition.
+    T.shots.slice(1).map((s, i) => { const fx = T.transitions.some(f => Math.abs(f.at - s.at) < 0.05);
+      const k = T.cuts?.[i]?.kind || "beat";
+      return `<div class="tlcut ${fx ? "fx" : ""} k-${k}" style="left:${x(s.at)}" title="Cut on ${CUTNAME[k]} at ${s.at.toFixed(2)}s${fx ? " (transition)" : ""}"></div>`; }).join("");
+  $("tlLegend").innerHTML = T.cuts ? [...new Set(T.cuts.map(c => c.kind))].map(k => `<span class="lg k-${k}">${CUTNAME[k]}</span>`).join("") : "";
   T.songs.forEach((sg, i) => drawWave($("tlAudio").children[i], sg, pps));
   movePlayhead();
 }
@@ -945,6 +970,7 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+$("sync").addEventListener("change", syncNote);
 // Cutroom updates itself when idle: the server restarts for a few seconds, then this page reloads into the new version.
 let hbDown = 0;
 async function heartbeat() {

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import rhythm
 from .pipeline import FPS, W, probe, run, size
 
 SR = 11025
@@ -35,6 +36,7 @@ class MontageSettings:
     music_start: float = 0.0        # where in the song to start
     seed: int = 7
     width: int = W                  # output width; height is width * 16 / 9
+    sync: str = "dynamic"           # what cuts land on: "dynamic", "beat", "kick", "snare", "hats", "vocal"
     order: str = "random"           # "random", "custom" (library order), "beatfit" (library order, small swaps to fit the beat)
 
 
@@ -249,7 +251,23 @@ def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: P
     fl.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]")
     run(["ffmpeg", "-y", "-hide_banner", *ins, "-filter_complex", ";".join(fl), "-map", "[out]", str(mix)])
     s0 = replace(s, music_start=0.0)
-    shots = plan(clips, beats, s0, photos, mix)
+    kinds: dict[float, str] = {}
+    cut_points = beats
+    if True:  # every style goes through the rhythm pass, which also lines grid beats up with the real hits
+        if log and s.sync != "beat":
+            log("Listening for kicks, claps, hi-hats, vocals and ad-libs")
+        marked = rhythm.pick_cuts(mix, offset, beats, s.sync, s.beats_per_cut, s.seed)
+        starts, t = [], 0.0
+        for _, _, length in parts:  # every song change is still a cut
+            starts.append(t); t += length
+        for st in starts[1:]:
+            if all(abs(st - m) >= rhythm.MIN_GAP for m, _ in marked):
+                marked.append((st, "beat"))
+        marked.sort()
+        kinds = {round(m * FPS) / FPS: k for m, k in marked}
+        cut_points = [0.0] + [m for m, _ in marked if m > 0.1] + [beats[-1]]
+        s0 = replace(s0, beats_per_cut=1)
+    shots = plan(clips, cut_points, s0, photos, mix)
     if log:
         log(f"Planned {len(shots)} shots over {offset:.0f}s")
     info = render(shots, mix, dst, work, s0, log)
@@ -264,6 +282,10 @@ def make_montage(clips: list[Path], songs: list[Path] | Path, dst: Path, work: P
     for song, start, length in parts:
         tl_songs.append({"name": song.name, "at": round(t, 3), "length": round(length, 3), "from": round(start, 3)})
         t += length
+    cuts = []
+    for sh in tl_shots[1:]:
+        near = min(kinds, key=lambda k: abs(k - sh["at"]), default=None)
+        cuts.append({"at": sh["at"], "kind": kinds[near] if near is not None and abs(near - sh["at"]) < 0.05 else "beat"})
     timeline = {"duration": info["seconds"], "shots": tl_shots, "transitions": info.pop("transitions"),
-                "songs": tl_songs, "beats": [round(b, 3) for b in beats]}
+                "songs": tl_songs, "beats": [round(b, 3) for b in beats], "cuts": cuts, "sync": s.sync}
     return {**info, "bpm": round(float(np.median(bpms))) if bpms else 0, "songs": len(parts), "timeline": timeline}
