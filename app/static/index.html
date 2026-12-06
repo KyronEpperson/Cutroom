@@ -24,8 +24,8 @@
     .center .stage { flex:1; min-height:200px; overflow:hidden; }
     .center .stage video { flex:1; min-height:0; height:0; width:auto; max-width:100%; }
     .center .tlpanel { flex:none; }
-    .center .setup { flex:none; max-height:34vh; overflow-y:auto; }
-    .lib { max-height:none; }
+    .center .setup { flex:none; max-height:24vh; overflow-y:auto; padding:10px 14px; }
+    .lib { max-height:46vh; }
   }
   main > section { min-width:0; }
   main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 360px; gap:16px; padding:16px 20px; }
@@ -170,7 +170,14 @@
   ::-webkit-scrollbar-button { display:none; }
   .logs { margin-top:18px; padding-top:12px; border-top:1px solid var(--line); }
   .logs .status { height:120px; max-height:none; }
-  .setup { display:grid; grid-template-columns:minmax(220px, 1fr) minmax(0, 2fr); gap:20px; align-items:start; }
+  .setup { display:block; }
+  /* compact settings strip so the preview stays the biggest thing in the middle */
+  .autoset label { margin:4px 0 2px; font-size:11px; }
+  .autoset select, .autoset textarea, .autoset input:not([type=range]):not([type=checkbox]) { font-size:12px; padding:4px 6px; }
+  .autoset .qnote, .autoset .chk { font-size:11px; }
+  .autoset #montageOpts, .autoset #talkOpts, .autoset .expgrid { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); column-gap:12px; }
+  .autoset .gorow button { padding:5px 10px; font-size:12px; }
+  .setup.collapsed #montageOpts, .setup.collapsed #talkOpts, .setup.collapsed .expgrid { display:none !important; }
   .autoset #montageOpts, .autoset #talkOpts, .autoset .expgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); column-gap:16px; align-items:start; }
   .autoset .fld, .autoset .row, .autoset .chk { min-width:0; }
   .autoset .expgrid { margin-top:4px; }
@@ -219,23 +226,23 @@
     <div class="lib" id="clips"></div>
     <div class="libhint" id="libHint">Drop photos and videos onto the library or the preview to add them.</div>
 
-  </section>
-
-  <!-- Center: preview, timeline, log -->
-  <div class="center">
-  <section class="setup">
-    <div class="setcol">
-    <h2>Music</h2>
+    <h2 style="margin-top:16px">Music</h2>
     <div class="drop" id="songDrop">Drop a song here or click to pick<br><small id="songName">mp3 · wav · m4a · or a video's sound</small></div>
     <input type="file" id="songFile" multiple accept="audio/*,video/*" hidden>
     <div class="songs" id="songs"></div>
     <audio id="songPlayer" hidden></audio>
 
-    </div>
+
+  </section>
+
+  <!-- Center: preview, timeline, log -->
+  <div class="center">
+  <section class="setup">
     <div class="setcol autoset">
-    <h2>2 · Auto-edit</h2>
     <div class="gorow">
+      <h2 style="margin:0">2 · Auto-edit</h2>
       <div class="tabs" id="styleTabs"><button data-style="talking">Talking edit</button><button data-style="montage">Beat montage</button></div>
+      <span class="hsp"></span><button class="mini" id="setToggle" title="Show or hide the settings">Settings ▴</button>
       <button class="primary" id="go">Auto-edit</button>
     </div>
     <div id="montageOpts">
@@ -961,6 +968,14 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+// Settings strip can fold down to just the Auto-edit row; remembered per browser.
+function setCollapsed(c) {
+  document.querySelector(".setup").classList.toggle("collapsed", c);
+  $("setToggle").textContent = c ? "Settings ▾" : "Settings ▴";
+  try { localStorage.setItem("cutroom_setc", c ? "1" : ""); } catch {}
+}
+$("setToggle").onclick = () => setCollapsed(!document.querySelector(".setup").classList.contains("collapsed"));
+try { setCollapsed(localStorage.getItem("cutroom_setc") === "1"); } catch {}
 $("sync").addEventListener("change", syncNote);
 // Cutroom updates itself when idle: the server restarts for a few seconds, then this page reloads into the new version.
 let hbDown = 0;

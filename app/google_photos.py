@@ -151,9 +151,32 @@ class GooglePhotos:
 
 def photo_to_clip(raw: Path, clip: Path, width: int = 1080) -> None:
     """A still photo becomes a 3-second vertical clip with a slow zoom, so both edit styles can use it."""
+    fixed = to_readable(raw, raw.with_name(raw.stem + ".fixed.jpg"))
+    if fixed != raw:
+        fixed.replace(raw)  # keep the upright, readable version as the original
     w, h = width, width * 16 // 9
     big = f"{w * 3 // 2}:{h * 3 // 2}"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(raw), "-t", "3",
                     "-vf", f"scale={big}:force_original_aspect_ratio=increase,crop={big},zoompan=z='min(zoom+0.0012,1.12)':d=90:x='iw/2-(iw/zoom/2)':"
                            f"y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30,format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(clip)], check=True)
+
+
+def to_readable(src: Path, tmp: Path) -> Path:
+    """Returns a JPEG FFmpeg can read the right way up: iPhone photos are often HEIC, and many phone JPEGs
+    are stored sideways with a rotation tag. Other files come back unchanged."""
+    try:
+        from PIL import Image, ImageOps
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        with Image.open(src) as im:
+            heic = (im.format or "").upper() in ("HEIF", "HEIC", "AVIF")
+            if not heic and im.getexif().get(0x0112, 1) in (1, None):
+                return src
+            ImageOps.exif_transpose(im).convert("RGB").save(tmp, quality=95)
+            return tmp
+    except Exception:
+        return src
