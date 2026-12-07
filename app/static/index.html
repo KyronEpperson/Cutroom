@@ -14,7 +14,23 @@
   header .pid { color:var(--muted); font-size:12px; margin-left:auto; }
   html, body { overflow-x:hidden; }
   /* Wide screens: the page stays put; side panels scroll on their own; the middle stacks preview, timeline, log. */
-  .center { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .center, .rightcol { display:flex; flex-direction:column; gap:12px; min-width:0; min-height:0; }
+  /* Tweak & export: one tidy box with tabs */
+  .cap { display:flex; flex-direction:column; gap:8px; padding:12px 14px; background:linear-gradient(180deg, #181b22, var(--panel)); }
+  .caphead { display:flex; align-items:baseline; gap:10px; } .caphead h2 { margin:0; flex:none; }
+  .caphead .summary { margin:0; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:right; }
+  .captabs { display:flex; gap:2px; background:#0f1115; border:1px solid var(--line); border-radius:9px; padding:3px; }
+  .captabs button { flex:1; background:transparent; border:0; border-radius:6px; padding:5px 0; font-size:12px; color:var(--muted); }
+  .captabs button.on { background:#262a33; color:var(--text); }
+  .cappanes { flex:1; min-height:0; overflow-y:auto; scrollbar-width:none; }
+  .cappanes::-webkit-scrollbar { display:none; }
+  .cappane { display:none; } .cappane.on { display:block; } .cappane.logs.on { display:flex; height:100%; }
+  .cappane label { font-size:11px; margin:0 0 4px; }
+  .cappane textarea { width:100%; box-sizing:border-box; font-size:12px; }
+  #pCaps.on { display:flex; flex-direction:column; height:100%; } #pCaps textarea { flex:1; min-height:80px; resize:none; }
+  .cap h3 { font-size:12px; margin:10px 0 4px; }
+  #pLog .status { flex:1; height:auto !important; max-height:none; margin:0; }
+  .capfoot { display:flex; } .capfoot button { flex:1; }
   @media (min-width: 1101px) {
     body { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
     header { flex:none; }
@@ -24,11 +40,12 @@
     .center .stage { flex:1; min-height:200px; overflow:hidden; }
     .center .stage video { flex:1; min-height:0; height:0; width:auto; max-width:100%; }
     .center .tlpanel { flex:none; }
-    .center .setup { flex:none; max-height:24vh; overflow-y:auto; padding:10px 14px; }
+    .rightcol .setup { flex:1 1 auto; min-height:120px; overflow-y:auto; padding:12px 14px; }
+    .rightcol .cap { flex:0 0 auto; height:min(44vh, 400px); }
     .lib { max-height:46vh; }
   }
   main > section { min-width:0; }
-  main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 360px; gap:16px; padding:16px 20px; }
+  main { display:grid; grid-template-columns: 320px minmax(0, 1fr) 400px; gap:16px; padding:16px 20px; }
   @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
   section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
   h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 10px; }
@@ -159,8 +176,8 @@
   .loghead .summary { margin:0; width:auto; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   /* Scroll without a visible scroll bar: panels, library, log, preview column */
   .logs .status { -webkit-mask-image:linear-gradient(transparent, #000 14px); mask-image:linear-gradient(transparent, #000 14px); }
-  main > section, .center, .center > section, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
-  main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .center > section::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
+  main > section, .center, .center > section, .rightcol > section, .lib, .status { scrollbar-width:none; -ms-overflow-style:none; }
+  main > section::-webkit-scrollbar, .center::-webkit-scrollbar, .center > section::-webkit-scrollbar, .rightcol > section::-webkit-scrollbar, .lib::-webkit-scrollbar, .status::-webkit-scrollbar { display:none; }
   /* Every other scroll bar (timeline, menus, text boxes): thin and dark, brighter on hover, like an editor's */
   * { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent; }
   ::-webkit-scrollbar { width:6px; height:6px; }
@@ -168,7 +185,6 @@
   ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.14); border-radius:3px; }
   ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,.3); }
   ::-webkit-scrollbar-button { display:none; }
-  .logs { margin-top:18px; padding-top:12px; border-top:1px solid var(--line); }
   .logs .status { height:120px; max-height:none; }
   .setup { display:block; }
   /* compact settings strip so the preview stays the biggest thing in the middle */
@@ -201,7 +217,7 @@
   .qnote { font-size:12px; color:var(--muted); margin-top:4px; min-height:0; }
   .qnote.warn { color:#f0b45a; }
   .summary { font-size:12px; color:var(--muted); width:100%; margin-bottom:6px; }
-  .logs { display:flex; flex-direction:column; }
+
   .logs .status { flex:none; }
   .cap h3 { font-size:13px; margin:14px 0 6px; display:flex; justify-content:space-between; }
   .cap h3 small { color:var(--muted); font-weight:400; }
@@ -248,8 +264,33 @@
 
   </section>
 
-  <!-- Center: preview, timeline, log -->
+  <!-- Center: preview and timeline only, so the preview gets the room -->
   <div class="center">
+  <section class="stage">
+    <h2 style="align-self:flex-start">3 · Preview</h2>
+    <button class="mini pipbtn" id="pipBtn" title="Play the preview in a small floating window">⧉ Pop out</button>
+    <div class="pipnote" id="pipNote" hidden>Playing in a pop-out window<button class="mini" onclick="togglePip()">Pop back in</button></div>
+    <video id="player" controls playsinline></video>
+  </section>
+  <section class="tlpanel" id="tlPanel" hidden>
+    <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
+    <div class="tl" id="tl">
+      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span> <span class="tllegend" id="tlLegend" style="display:inline-flex;margin-left:8px"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
+      <div class="tlscroll" id="tlScroll">
+        <div class="tlinner" id="tlInner">
+          <div class="tlruler" id="tlRuler"></div>
+          <div class="tltrack"><span class="tlname"><span>Video</span></span><div class="tllane" id="tlVideo"></div></div>
+          <div class="tltrack fx"><span class="tlname"><span>Trans.</span></span><div class="tllane" id="tlFx"></div></div>
+          <div class="tltrack aud"><span class="tlname"><span>Music</span></span><div class="tllane" id="tlAudio"></div></div>
+          <div class="tlhead2" id="tlPlay"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  </div>
+
+  <!-- Right: auto-edit settings on top, tweak & export box at the bottom -->
+  <div class="rightcol">
   <section class="setup">
     <div class="setcol autoset">
     <div class="gorow">
@@ -313,48 +354,30 @@
     </div>
     </div>
   </section>
-  <section class="stage">
-    <h2 style="align-self:flex-start">3 · Preview</h2>
-    <button class="mini pipbtn" id="pipBtn" title="Play the preview in a small floating window">⧉ Pop out</button>
-    <div class="pipnote" id="pipNote" hidden>Playing in a pop-out window<button class="mini" onclick="togglePip()">Pop back in</button></div>
-    <video id="player" controls playsinline></video>
-  </section>
-  <section class="tlpanel" id="tlPanel" hidden>
-    <div class="tlgrip" id="tlGrip" title="Drag to make the timeline taller or shorter"></div>
-    <div class="tl" id="tl">
-      <div class="tlhead"><span><b class="tltitle">5 · Timeline</b> <span id="tlInfo"></span> <span class="tllegend" id="tlLegend" style="display:inline-flex;margin-left:8px"></span></span><span class="tlzoom"><button class="mini" id="tlOut" title="Zoom out">−</button><input type="range" id="tlZoom" min="2" max="200" value="24" title="Zoom (or Ctrl + scroll on the timeline)"><button class="mini" id="tlIn" title="Zoom in">+</button><button class="mini" id="tlFit" title="Fit the whole video">Fit</button></span></div>
-      <div class="tlscroll" id="tlScroll">
-        <div class="tlinner" id="tlInner">
-          <div class="tlruler" id="tlRuler"></div>
-          <div class="tltrack"><span class="tlname"><span>Video</span></span><div class="tllane" id="tlVideo"></div></div>
-          <div class="tltrack fx"><span class="tlname"><span>Trans.</span></span><div class="tllane" id="tlFx"></div></div>
-          <div class="tltrack aud"><span class="tlname"><span>Music</span></span><div class="tllane" id="tlAudio"></div></div>
-          <div class="tlhead2" id="tlPlay"></div>
-        </div>
-      </div>
-    </div>
-  </section>
-  </div>
-
-  <!-- Right: captions + export -->
   <section class="cap">
-    <h2>4 · Tweak & export</h2>
-    <label>On-screen captions (edit text or timing, then re-render)</label>
-    <textarea id="srt" rows="9" spellcheck="true" placeholder="Captions appear here after the first auto-edit."></textarea>
-    <h3 style="font-size:13px;margin:14px 0 6px">Big titles behind you</h3>
-    <div id="titles"></div>
-    <div class="row" style="margin-top:6px"><button class="mini" id="addTitle">+ Add title</button><button class="mini" id="suggestTitles">Suggest with AI</button></div>
-    <div class="row" style="margin-top:10px"><button id="rerender">Re-render with edits</button></div>
-    <div id="postcaps"></div>
-    <div class="row" style="margin-top:10px">
-      <button id="saveCaps">Save post captions</button><button id="regen">Rewrite with AI</button>
+    <div class="caphead"><h2>4 · Tweak & export</h2><div class="summary" id="summary"></div></div>
+    <div class="captabs" id="capTabs"><button class="on" data-pane="pCaps">Captions</button><button data-pane="pTitles">Titles</button><button data-pane="pPosts">Posts</button><button data-pane="pLog">Log</button></div>
+    <div class="cappanes">
+    <div class="cappane on" id="pCaps">
+      <label>On-screen captions. Edit the text or timing, then re-render.</label>
+      <textarea id="srt" rows="7" spellcheck="true" placeholder="Captions appear here after the first auto-edit."></textarea>
     </div>
-    <div class="err" id="capErr"></div>
-  <div class="logs">
-    <div class="loghead"><h2>Log</h2><div class="summary" id="summary"></div></div>
-    <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
-  </div>
+    <div class="cappane" id="pTitles">
+      <div id="titles"></div>
+      <div class="row" style="margin-top:6px"><button class="mini" id="addTitle">+ Add title</button><button class="mini" id="suggestTitles">Suggest with AI</button></div>
+    </div>
+    <div class="cappane" id="pPosts">
+      <div id="postcaps"></div>
+      <div class="row" style="margin-top:10px"><button class="mini" id="saveCaps">Save post captions</button><button class="mini" id="regen">Rewrite with AI</button></div>
+      <div class="err" id="capErr"></div>
+    </div>
+    <div class="cappane logs" id="pLog">
+      <div class="status" id="status">Upload clips, then hit Auto-edit.</div>
+    </div>
+    </div>
+    <div class="capfoot"><button class="primary" id="rerender">Re-render with edits</button></div>
   </section>
+  </div>
 </main>
 
 <script>
@@ -993,6 +1016,12 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+function capTab(id) {
+  document.querySelectorAll("#capTabs button").forEach(b => b.classList.toggle("on", b.dataset.pane === id));
+  document.querySelectorAll(".cappane").forEach(p => p.classList.toggle("on", p.id === id));
+}
+$("capTabs").onclick = e => { const b = e.target.closest("button"); if (b) capTab(b.dataset.pane); };
+$("summary").onclick = () => capTab("pLog"); $("summary").style.cursor = "pointer"; $("summary").title = "Open the log";
 // "Look" = the color grade put on every shot. Chips preview it on one of your own shots.
 const LOOKS = [
   { v: "cinematic", name: "Film", full: "Cinematic", css: "contrast(1.08) saturate(.85) hue-rotate(-8deg) brightness(.95)", tip: "Film look: slightly cooler shadows, warmer highlights, softer color, dark edges" },
