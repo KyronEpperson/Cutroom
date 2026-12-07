@@ -175,12 +175,25 @@
   .autoset label { margin:4px 0 2px; font-size:11px; }
   .autoset select, .autoset textarea, .autoset input:not([type=range]):not([type=checkbox]) { font-size:12px; padding:4px 6px; }
   .autoset .qnote, .autoset .chk { font-size:11px; }
-  .autoset #montageOpts, .autoset #talkOpts, .autoset .expgrid { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); column-gap:12px; }
+  .autoset .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; align-items:stretch; margin-top:10px; }
+  .autoset .card { background:#14161b; border:1px solid var(--line); border-radius:10px; padding:9px 11px 11px; min-width:0; }
+  .autoset .card h4 { margin:0 0 4px; font-size:10px; letter-spacing:1.2px; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  .autoset .card .fld + .fld { margin-top:2px; }
+  .autoset .card textarea { width:100%; box-sizing:border-box; resize:vertical; }
+  .looks { display:grid; grid-template-columns:repeat(5, 1fr); gap:5px; }
+  .look { padding:0; border:2px solid transparent; border-radius:7px; overflow:hidden; background:#0f1115; cursor:pointer; display:flex; flex-direction:column; }
+  .look .sw { aspect-ratio:1; background:center/cover no-repeat; }
+  .look span { font-size:9px; letter-spacing:-.1px; padding:2px 0 3px; color:var(--muted); text-align:center; white-space:nowrap; overflow:visible; }
+  .look.on { border-color:var(--accent); } .look.on span { color:var(--text); }
+  .lookname { display:block; color:var(--text); font-size:10.5px; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .autoset .card .qrow { display:flex; flex-direction:column; gap:6px; } .autoset .card .qrow select { width:100%; }
+  .platchips .chk { display:inline-flex; align-items:center; gap:5px; background:#0f1115; border:1px solid var(--line); border-radius:999px; padding:3px 9px; margin:0 4px 5px 0; font-size:11px; }
+  .platchips .chk small { display:none; }
   .autoset .gorow button { padding:5px 10px; font-size:12px; }
   .setup.collapsed #montageOpts, .setup.collapsed #talkOpts, .setup.collapsed .expgrid { display:none !important; }
   .autoset #montageOpts, .autoset #talkOpts, .autoset .expgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); column-gap:16px; align-items:start; }
   .autoset .fld, .autoset .row, .autoset .chk { min-width:0; }
-  .autoset .expgrid { margin-top:4px; }
+
   .gorow { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:6px; }
   .gorow .tabs { display:flex; gap:6px; } .gorow .tabs button.on { background:var(--accent); color:#fff; }
   @media (max-width: 1100px) { .setup { grid-template-columns:1fr; } }
@@ -245,28 +258,39 @@
       <span class="hsp"></span><button class="mini" id="setToggle" title="Show or hide the settings">Settings ▴</button>
       <button class="primary" id="go">Auto-edit</button>
     </div>
-    <div id="montageOpts">
+    <div id="montageOpts" class="cards">
+      <div class="card"><h4>Timing</h4>
       <div class="fld"><label>Start the song at <output id="o_music_start"></output></label><input type="range" id="music_start" min="0" max="180" step="0.5"></div>
       <div class="fld"><label>Montage length <output id="o_target_seconds"></output></label><div class="chk" style="margin-bottom:4px"><input type="checkbox" id="fullLen"> Full length (every picked song, start to end)</div><input type="range" id="target_seconds" min="5" max="180" step="1"></div>
+      </div>
+      <div class="card"><h4>Rhythm</h4>
       <div class="fld"><label>Cut on</label><select id="sync" title="What the cuts land on"><option value="dynamic">Dynamic (mix it up)</option><option value="beat">Steady beat (every count)</option><option value="kick">Bass and kick drum</option><option value="snare">Claps and snares</option><option value="hats">Hi-hats and cymbals</option><option value="vocal">Vocals (rhythm of the lyrics)</option></select><div class="qnote" id="syncNote"></div></div>
       <div class="fld"><label>Cut speed</label><select id="beats_per_cut"><option value="1">Every beat (fast)</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats (slow)</option></select></div>
       <div class="fld"><label>Transition every <output id="o_transition_every"></output></label><input type="range" id="transition_every" min="0" max="8" step="1"></div>
+      </div>
+      <div class="card"><h4>Style</h4>
+      <div class="fld"><label>Look <span class="lookname" id="lookName"></span></label><div class="looks" id="looks"></div><select id="grade" hidden><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select></div>
       <div class="fld"><label>Shot order</label><select id="order"><option value="random">Random</option><option value="custom">My order (exactly as in the library)</option><option value="beatfit">My order, with small beat-fit tweaks</option></select></div>
-      <div class="fld"><label>Look</label><select id="grade"><option value="cinematic">Cinematic</option><option value="warm">Warm</option><option value="punchy">Punchy</option><option value="mono">Black and white</option><option value="none">No grade</option></select></div>
-      <div class="row" style="margin-top:6px"><button class="mini" id="shuffle">Shuffle shots</button></div>
+      <div class="row" style="margin-top:8px"><button class="mini" id="shuffle">Shuffle shots</button></div>
+      </div>
     </div>
-    <div id="talkOpts">
+    <div id="talkOpts" class="cards">
+      <div class="card"><h4>Cutting</h4>
       <div class="fld"><label>Silence threshold <output id="o_silence_db"></output></label><input type="range" id="silence_db" min="-60" max="-20" step="1"></div>
       <div class="fld"><label>Cut pauses longer than <output id="o_min_silence"></output></label><input type="range" id="min_silence" min="0.2" max="2" step="0.05"></div>
       <div class="fld"><label>Breathing room <output id="o_pad"></output></label><input type="range" id="pad" min="0" max="0.4" step="0.02"></div>
-      <div class="fld"><label>9:16 framing (left ↔ right) <output id="o_crop_x"></output></label><input type="range" id="crop_x" min="0" max="1" step="0.05"></div>
       <div class="fld"><label>Trim start of each clip <output id="o_trim_start"></output></label><input type="range" id="trim_start" min="0" max="5" step="0.1"></div>
       <div class="fld"><label>Trim end of each clip <output id="o_trim_end"></output></label><input type="range" id="trim_end" min="0" max="5" step="0.1"></div>
+      </div>
+      <div class="card"><h4>Framing, sound and captions</h4>
+      <div class="fld"><label>9:16 framing (left ↔ right) <output id="o_crop_x"></output></label><input type="range" id="crop_x" min="0" max="1" step="0.05"></div>
       <div class="fld"><label>Loudness target <output id="o_loudness_lufs"></output></label><input type="range" id="loudness_lufs" min="-20" max="-9" step="1"></div>
       <div class="chk"><input type="checkbox" id="captions"> Burn in captions (Whisper)</div>
       <div class="fld"><label>Whisper model</label><select id="whisper_model"><option>tiny</option><option>base</option><option>small</option><option>medium</option><option>large-v3</option></select></div>
+      </div>
     </div>
-    <div class="expgrid">
+    <div class="expgrid cards">
+      <div class="card"><h4>Output</h4>
       <div class="fld"><label>Video quality</label>
     <div class="qrow">
       <select id="quality" title="Size of the finished video (always vertical 9:16)">
@@ -283,8 +307,9 @@
       </select>
     </div>
     <div class="qnote" id="qnote"></div></div>
-      <div class="fld"><label>Export for</label><div id="plats"></div></div>
-      <div class="fld"><label>Notes for the caption writer</label><textarea id="notes" rows="2" placeholder="e.g. new drop Friday, link in bio"></textarea></div>
+      </div>
+      <div class="card"><h4>Export for</h4><div id="plats" class="platchips"></div></div>
+      <div class="card"><h4>Caption notes</h4><textarea id="notes" rows="3" placeholder="Anything the post captions should mention, e.g. new drop Friday, link in bio"></textarea></div>
     </div>
     </div>
   </section>
@@ -420,7 +445,7 @@ function render(full) {
       $(k).oninput = () => $("o_" + k).textContent = fmt($(k).value);
     }
     syncFull();
-    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random"; $("sync").value = M.sync || "dynamic"; syncNote();
+    $("beats_per_cut").value = M.beats_per_cut; $("grade").value = M.grade; $("order").value = M.order || "random"; $("sync").value = M.sync || "dynamic"; syncNote(); renderLooks();
     setStyle(P.style || "talking");
     TITLES = (P.titles || []).map(t => ({ ...t })); renderTitles();
     $("srt").value = P.srt || "";
@@ -968,6 +993,22 @@ function dropMenu(btn, menu) {
 dropMenu("dlBtn", "dlMenu"); dropMenu("pvBtn", "pvMenu");
 $("newProj").onclick = async () => { if ($("savedAt").classList.contains("dirty")) await saveProject(false); localStorage.removeItem("cutroom_pid"); location.reload(); };
 $("quality").addEventListener("change", qualityNote);
+// "Look" = the color grade put on every shot. Chips preview it on one of your own shots.
+const LOOKS = [
+  { v: "cinematic", name: "Film", full: "Cinematic", css: "contrast(1.08) saturate(.85) hue-rotate(-8deg) brightness(.95)", tip: "Film look: slightly cooler shadows, warmer highlights, softer color, dark edges" },
+  { v: "warm", name: "Warm", css: "sepia(.25) saturate(1.15) brightness(1.03)", tip: "Golden, sunny tones" },
+  { v: "punchy", name: "Punchy", css: "contrast(1.18) saturate(1.35)", tip: "Bold color and contrast, a little sharper" },
+  { v: "mono", name: "B&W", css: "grayscale(1) contrast(1.2)", tip: "Black and white" },
+  { v: "none", name: "None", css: "none", tip: "Your footage exactly as shot" },
+];
+function renderLooks() {
+  const sample = P.clips.find(c => !(P.skip || []).includes(c)) || P.clips[0];
+  const bg = sample ? `url('/api/projects/${P.id}/thumb/${encodeURIComponent(sample)}')` : "linear-gradient(135deg,#e8795a,#5a8de8 60%,#2b2f3a)";
+  $("looks").innerHTML = LOOKS.map(l => `<button type="button" class="look ${$("grade").value === l.v ? "on" : ""}" data-v="${l.v}" title="${l.tip}"><div class="sw" style="background-image:${bg};filter:${l.css}"></div><span>${l.name}</span></button>`).join("");
+  const cur = LOOKS.find(l => l.v === $("grade").value); $("lookName").textContent = cur ? (cur.full || cur.name) + " · " + cur.tip.toLowerCase() : "";
+}
+$("looks").onclick = e => { const b = e.target.closest(".look"); if (!b) return;
+  $("grade").value = b.dataset.v; $("grade").dispatchEvent(new Event("change", { bubbles: true })); renderLooks(); };
 // Settings strip can fold down to just the Auto-edit row; remembered per browser.
 function setCollapsed(c) {
   document.querySelector(".setup").classList.toggle("collapsed", c);
